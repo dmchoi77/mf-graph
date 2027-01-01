@@ -1,4 +1,4 @@
-import { dirname, join, resolve } from 'node:path';
+import { dirname, extname, join, resolve } from 'node:path';
 import ts from 'typescript';
 import type { FederationApp } from './federation.ts';
 import { COMPONENTS, type FileSystem } from './files.ts';
@@ -42,7 +42,16 @@ export interface RemoteState {
 
 export const VIRTUAL_SUFFIX = '.mf-contract.d.ts';
 
-/** generation은 파일이 생기거나 없어질 때마다 달라진다. */
+/** remote 자신과, 거기서 import를 따라 닿는 다른 remote */
+export interface LinkedApp {
+  app: FederationApp;
+  /** import에 쓰는 alias → remote */
+  remotes: Map<string, FederationApp>;
+  /** 이 앱의 파일에 있는 import를 해석할 설정. 읽지 못했으면 undefined. */
+  options: ts.CompilerOptions | undefined;
+}
+
+/** generation은 파일이 생기거나 없어질 때마다 달라진다. linked는 app이 다른 remote를 쓸 때만 준다. */
 export function openRemote(
   app: FederationApp,
   configs: readonly ts.ParsedCommandLine[],
@@ -50,25 +59,57 @@ export function openRemote(
   state: RemoteState,
   slot: RemoteState['current'],
   generation: number,
+  linked: readonly LinkedApp[] = [],
 ): RemoteProgram {
   const exposed = new Map<string, string>();
   for (const key of app.exposes.keys()) {
     const source = resolveExpose(app, key, sys);
     if (source) exposed.set(key, source);
   }
-  const config = configs.find(({ fileNames }) => [...exposed.values()].some((source) => fileNames.includes(source))) ?? configs[0]!;
+  const config = configOf(app, configs, sys);
   const options: ts.CompilerOptions = { ...declarationOptions(config.options), noCheck: true };
   // JS는 추론된 타입이 실제 계약보다 엄격해 오탐을 만들므로 checkJs를 켠 경우만 쓴다.
-  const typed = [...exposed.values()].filter((source) => options.checkJs || !/\.[cm]?jsx?$/.test(source));
+  const isTyped = (source: string) => options.checkJs || !/\.[cm]?jsx?$/.test(source);
+  const typed = [...exposed.values()].filter(isTyped);
 
-  const host = createHost(options, sys, state.cache);
+  const owners = linked.toSorted((a, b) => b.app.dir.length - a.app.dir.length);
+  const ownerOf = (file: string) => owners.find((owner) => file.startsWith(`${owner.app.dir}/`));
+  /** 다른 remote의 import면 그 expose의 소스 */
+  const remoteSource = (specifier: string, file: string): string | undefined => {
+    for (const [alias, target] of ownerOf(file)?.remotes ?? []) {
+      const key = exposeKey(specifier, [alias]);
+      const source = key === undefined ? undefined : resolveExpose(target, key, sys);
+      if (source && isTyped(source) && /\.[cm]?[jt]sx?$/.test(source)) return source;
+    }
+    return undefined;
+  };
+  const linkKey = JSON.stringify(linked.map(({ app, remotes }) => [app.dir, [...app.exposes], [...remotes].map(([alias, { dir }]) => [alias, dir])]));
+  const isAmbient = (path: string) => linked.length > 0 && path.endsWith('.d.ts') && !path.includes('/node_modules/');
+  const view: FileSystem = {
+    ...sys,
+    stamp: (path) => {
+      const stamp = sys.stamp(path);
+      return stamp && isAmbient(path) ? stamp + linkKey : stamp;
+    },
+    readFile: (path) => {
+      const text = sys.readFile(path);
+      return text !== undefined && isAmbient(path) ? removeAmbientRemotes(path, text, (specifier) => remoteSource(specifier, path) !== undefined) : text;
+    },
+  };
+  const host = createHost(options, view, state.cache);
   const ambient = config.fileNames.filter((file) => file.endsWith('.d.ts'));
   const roots = [...new Set([...typed, ...ambient])];
-  const key = JSON.stringify([generation, roots, options, [...app.exposes]]);
+  const key = JSON.stringify([generation, roots, options, [...app.exposes], linkKey]);
   const previous = slot.program;
-  const moduleCache = ts.createModuleResolutionCache(host.getCurrentDirectory(), host.getCanonicalFileName, options);
-  const resolve = (specifier: string, file: string, mode?: ts.ResolutionMode, redirect?: ts.ResolvedProjectReference) => {
-    const result = ts.resolveModuleName(specifier, file, options, host, moduleCache, redirect, mode);
+  const moduleCaches = new Map<ts.CompilerOptions, ts.ModuleResolutionCache>();
+  const resolve = (specifier: string, file: string, mode?: ts.ResolutionMode, redirect?: ts.ResolvedProjectReference): ts.ResolvedModuleWithFailedLookupLocations => {
+    const remote = linked.length ? remoteSource(specifier, file) : undefined;
+    if (remote) return { resolvedModule: { resolvedFileName: remote, extension: /\.d\.[cm]?ts$/.test(remote) ? ts.Extension.Dts : extname(remote), isExternalLibraryImport: false } };
+    const owner = ownerOf(file);
+    const scope = owner && owner.app.dir !== app.dir && owner.options ? owner.options : options;
+    const moduleCache = moduleCaches.get(scope) ?? ts.createModuleResolutionCache(host.getCurrentDirectory(), host.getCanonicalFileName, scope);
+    moduleCaches.set(scope, moduleCache);
+    const result = ts.resolveModuleName(specifier, file, scope, host, moduleCache, redirect, mode);
     const target = result.resolvedModule;
     // 외부 라이브러리로 표시된 소스는 타입을 내보내지 않는다. symlink로 연결된 workspace 패키지는 외부가 아니다.
     if (!target?.isExternalLibraryImport || target.resolvedFileName.includes('/node_modules/')) return result;
@@ -76,7 +117,7 @@ export function openRemote(
   };
   host.resolveModuleNameLiterals = (literals, file, redirect, opts, source) =>
     literals.map((literal) => resolve(literal.text, file, ts.getModeForUsageLocation(source, literal, opts), redirect));
-  const program = reuseProgram(slot, key, roots, options, host, sys);
+  const program = reuseProgram(slot, key, roots, options, host, view);
   if (slot.remote && program === previous) return slot.remote;
   const isSource = (source: ts.SourceFile) => !source.fileName.includes('/node_modules/') && !program.isSourceFileDefaultLibrary(source);
 
@@ -89,14 +130,19 @@ export function openRemote(
       const files = new Map<string, string>();
       const include = (fileName: string): string | undefined => {
         const source = program.getSourceFile(fileName);
-        if (!source || !isSource(source) || !(outside || source.fileName.startsWith(`${app.dir}/`))) return undefined;
+        if (!source || !isSource(source) || !(outside || source.fileName.startsWith(`${app.dir}/`) || ownerOf(source.fileName))) return undefined;
         const virtual = source.fileName + VIRTUAL_SUFFIX;
         if (files.has(virtual)) return virtual;
-        const text = source.isDeclarationFile ? source.text : emitDeclaration(program, source);
+        let text = source.isDeclarationFile ? source.text : emitDeclaration(program, source);
         if (text === undefined) return undefined;
+        // host에 `declare module 'ui/…'`가 있으면 그것이 우선하므로, 다른 remote의 import는 소스 경로로 바꾼다.
+        for (const specifier of linked.length ? new Set(importsOf(text)) : []) {
+          const remote = remoteSource(specifier, source.fileName);
+          if (remote) text = text.replaceAll(`'${specifier}'`, `'${remote}'`).replaceAll(`"${specifier}"`, `"${remote}"`);
+        }
         files.set(virtual, text);
         for (const specifier of importsOf(text)) {
-          const target = resolve(specifier, source.fileName).resolvedModule?.resolvedFileName;
+          const target = program.getSourceFile(specifier)?.fileName ?? resolve(specifier, source.fileName).resolvedModule?.resolvedFileName;
           if (target) include(target);
         }
         return virtual;
@@ -114,6 +160,7 @@ export function openRemote(
         untyped,
         resolve(specifier, containingFile) {
           if (!files.has(containingFile)) return undefined;
+          if (files.has(specifier + VIRTUAL_SUFFIX)) return resolvedTo(specifier + VIRTUAL_SUFFIX);
           const result = resolve(specifier, containingFile.slice(0, -VIRTUAL_SUFFIX.length));
           const virtual = result.resolvedModule && result.resolvedModule.resolvedFileName + VIRTUAL_SUFFIX;
           return virtual && files.has(virtual) ? resolvedTo(virtual) : result;
@@ -190,6 +237,33 @@ export function exposeText(contract: Contract, key: string): string | undefined 
     }
   }
   return [...reached].sort().map((file) => `${file}\n${contract.files.get(file)}`).join('\n');
+}
+
+/** `declare module 'cart/…'`는 실제 타입보다 우선하므로, 위치를 유지한 채 지운다. */
+export function removeAmbientRemotes(path: string, text: string, isRemote: (specifier: string) => boolean): string {
+  if (!text.includes('declare module')) return text;
+  const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest);
+  if (ts.isExternalModule(source)) return text;
+  for (const node of source.statements) {
+    if (!ts.isModuleDeclaration(node) || !ts.isStringLiteral(node.name) || !isRemote(node.name.text)) continue;
+    text = text.slice(0, node.pos) + text.slice(node.pos, node.end).replace(/[^\r\n]/g, ' ') + text.slice(node.end);
+  }
+  return text;
+}
+
+/** 'cart/Button' → 'Button', 'cart' → '', 무관한 specifier → undefined. Vite의 '?…' 옵션은 뺀다. */
+export function exposeKey(specifier: string, aliases: string[]): string | undefined {
+  for (const alias of aliases) {
+    if (specifier === alias) return '';
+    if (specifier.startsWith(`${alias}/`)) return specifier.slice(alias.length + 1).replace(/\?.*$/, '');
+  }
+  return undefined;
+}
+
+/** 여러 tsconfig 중 expose한 파일이 속한 것 */
+export function configOf(app: FederationApp, configs: readonly ts.ParsedCommandLine[], sys: ts.System): ts.ParsedCommandLine {
+  const sources = [...app.exposes.keys()].map((key) => resolveExpose(app, key, sys));
+  return configs.find(({ fileNames }) => sources.some((source) => source && fileNames.includes(source))) ?? configs[0]!;
 }
 
 /** expose가 가리키는 실제 파일. 없으면 undefined. */

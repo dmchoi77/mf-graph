@@ -259,6 +259,50 @@ const text = formatPrice(1) + '<RemoteTotal />';
   assert.deepEqual(inVue(checkRemote(root, 'pay', new Map())), [[1, 45, 'Form', false]]);
 });
 
+test('remote가 다시 내보낸 다른 remote의 타입이 바뀌면 host까지 찾는다', (t) => {
+  const config = (name: string, exposes: string, remotes: string) => `export default { plugins: [federation({ name: '${name}', exposes: ${exposes}, remotes: ${remotes} })] };`;
+  const tsconfig = (paths = {}) => JSON.stringify({ compilerOptions: { target: 'es2022', module: 'esnext', moduleResolution: 'bundler', jsx: 'react-jsx', strict: true, paths }, include: ['src'] });
+  const theme = (field: string) => `export interface Theme { ${field}: string }`;
+  const root = workspace(t, {
+    // shell → cart → ui → theme, 그리고 ui는 cart를 다시 쓴다.
+    'theme/package.json': '{}',
+    'theme/tsconfig.json': tsconfig(),
+    'theme/vite.config.ts': config('theme', "{ './types': './src/types.ts' }", '{}'),
+    'theme/src/types.ts': theme('color'),
+    'ui/package.json': '{}',
+    'ui/tsconfig.json': tsconfig({ '@/*': ['./src/*'] }),
+    'ui/vite.config.ts': config('ui', "{ './Button': './src/Button' }", "{ theme: 'theme@x', cart: 'cart@x' }"),
+    'ui/src/props.ts': `import type { Theme } from 'theme/types';\nexport interface Props { label: string; theme: Theme }`,
+    'ui/src/Button.tsx': `import type { Props } from '@/props';\nimport { formatPrice } from 'cart/formatPrice';\nexport default (props: Props) => <b>{formatPrice(1)}{props.label}</b>;`,
+    'cart/vite.config.ts': config('cart', "{ './Wrapped': './src/Wrapped', './Again': './src/Again', './formatPrice': './src/formatPrice.ts' }", "{ ui: 'ui@x' }"),
+    'cart/src/Wrapped.tsx': `import Button from 'ui/Button';\nexport default (props: { title: string }) => <Button label={props.title} theme={{ color: '' }} />;`,
+    'cart/src/Again.ts': `export { default } from 'ui/Button';`,
+    // 내려받은 타입 대신 넣어 둔 선언이 실제 타입을 가리지 않아야 한다.
+    'cart/src/remotes.d.ts': `declare module 'ui/Button' { const Button: any; export default Button; }`,
+    'shell/vite.config.ts': config('shell', '{}', "{ cart: 'cart@x', ui: 'ui@x' }"),
+    'shell/src/ui.d.ts': `declare module 'ui/Button' { const Button: any; export default Button; }`,
+    'shell/src/Nested.tsx': `import Wrapped from 'cart/Wrapped';\nimport Again from 'cart/Again';\nexport default () => <><Wrapped title="a" />\n  <Again label="a" theme={{ color: '' }} /></>;`,
+  });
+  const places = (edits: Files) => broken(root, edits).places.filter((place) => place.includes('Nested'));
+  assert.deepEqual(places({}), []);
+  const ui = broken(root, { 'ui/src/props.ts': `import type { Theme } from 'theme/types';\nexport interface Props { text: string; theme: Theme }` });
+  assert.deepEqual(ui.places, ['shell/src/Nested.tsx:4']);
+  assert.deepEqual(ui.report.causedBy, [join(root, 'ui')]);
+  assert.deepEqual(ui.report.exposes.filter(({ changed }) => changed).map(({ key }) => key), ['Again']);
+  // ui에 맞춰 cart 안쪽만 고쳐도 원인은 ui다.
+  const followed = broken(root, {
+    'ui/src/props.ts': `import type { Theme } from 'theme/types';\nexport interface Props { text: string; theme: Theme }`,
+    'cart/src/Wrapped.tsx': `import Button from 'ui/Button';\nexport default (props: { title: string }) => <Button text={props.title} theme={{ color: '' }} />;`,
+  });
+  assert.deepEqual([followed.places, followed.report.causedBy], [['shell/src/Nested.tsx:4'], [join(root, 'ui')]]);
+  const nested = broken(root, { 'theme/src/types.ts': theme('tone') });
+  assert.deepEqual([nested.places, nested.report.causedBy], [['shell/src/Nested.tsx:4'], [join(root, 'theme')]]);
+  // 공개 타입에 드러나지 않는 변경과 cart 자신의 변경
+  assert.deepEqual(places({ 'ui/src/Button.tsx': `import type { Props } from '@/props';\nexport default (props: Props) => <i>{props.label}</i>;` }), []);
+  const own = broken(root, { 'cart/src/Wrapped.tsx': `export default (props: { name: string }) => <b>{props.name}</b>;` });
+  assert.deepEqual([own.places, own.report.causedBy], [['shell/src/Nested.tsx:3'], undefined]);
+});
+
 test('앱의 UI 라이브러리와 빌드 도구를 읽는다', (t) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'mf-stack-')));
   t.after(() => rmSync(root, { recursive: true }));

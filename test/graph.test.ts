@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Report } from '../src/check.ts';
-import { buildGraph, layout, overview, rowsOf, type Graph } from '../src/graph.ts';
+import { buildGraph, indirectHosts, layout, overview, rowsOf, type Graph } from '../src/graph.ts';
 
 /** '*'가 붙은 앱은 expose가 있다. */
 function graph(names: string[], links: [from: string, to: string][]): Graph {
@@ -77,4 +77,13 @@ test('바뀐 expose, 영향이 큰 remote, 쓰지 않는 expose를 모은다', (
     impact: [{ id: 'cart', hosts: 2, usages: 3 }, { id: 'kit', hosts: 1, usages: 1 }],
     unused: [{ id: 'cart', keys: ['B'] }],
   });
+});
+
+test('remote를 거쳐 영향받을 수 있는 앱을 찾는다', () => {
+  const links: [string, string][] = [['cart', 'ui'], ['shell', 'cart'], ['shell', 'ui'], ['admin', 'cart'], ['portal', 'admin'], ['ui', 'cart'], ['idle', 'cart']];
+  const shop = graph(['ui*', 'cart*', 'shell', 'admin*', 'portal', 'idle'], links);
+  for (const edge of shop.edges) if (edge.from !== 'idle') edge.usages = [{ file: '', line: 1, column: 1, expose: 'A' }];
+  // 직접 쓰는 shell, 순환하는 자기 자신, 설정에만 있는 idle은 나오지 않는다.
+  assert.deepEqual(indirectHosts(shop, 'ui'), [{ id: 'admin', via: 'cart' }, { id: 'portal', via: 'admin' }]);
+  assert.deepEqual(indirectHosts(shop, 'admin'), []);
 });

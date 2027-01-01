@@ -1,8 +1,8 @@
 import { getHeapStatistics } from 'node:v8';
 import ts from 'typescript';
 import {
-  createHost, declarationOptions, emitDeclaration, exposeText, findPackage, importsOf, openRemote, readTsConfigs, resolvedTo, resolveExpose, reuseProgram,
-  sameContract, type Contract, type ProgramSlot, type RemoteState, type SourceCache,
+  configOf, createHost, declarationOptions, emitDeclaration, exposeKey, exposeText, findPackage, importsOf, openRemote, readTsConfigs, removeAmbientRemotes, resolvedTo,
+  resolveExpose, reuseProgram, sameContract, VIRTUAL_SUFFIX, type Contract, type LinkedApp, type ProgramSlot, type RemoteState, type SourceCache,
 } from './contract.ts';
 import { externalRemotes, findEntries, loadApps, remoteNamed, type FederationApp } from './federation.ts';
 import { overlaySystem, sourcePath, type FileSystem, type Overlay } from './files.ts';
@@ -41,6 +41,8 @@ export interface Report {
   /** source는 실제 파일, changed는 base와 공개 타입이 달라졌는지 */
   exposes: { key: string; source: string; changed: boolean }[];
   hosts: HostReport[];
+  /** 이 remote의 공개 타입을 직접 고치지 않았는데 여기서 쓰는 다른 remote가 바뀌었으면, 그 remote의 폴더 */
+  causedBy?: string[];
   /** 검사 범위에서 빠진 것과 그 이유 */
   warnings: string[];
 }
@@ -178,6 +180,10 @@ export class Checker {
     return getOrCreate(this.#configs, app.dir, () => readTsConfigs(app, sys, this.settings.customConditions));
   }
 
+  #linkedApps(nested: ReturnType<typeof nestedRemotes>, sys: ts.System): LinkedApp[] {
+    return [...nested].map(([app, remotes]) => ({ app, remotes, options: attempt(() => configOf(app, this.#configsOf(app, sys), sys).options) }));
+  }
+
   /** 마지막 검사에서 remote를 이루던 파일 */
   sourcesOf(remoteDir: string): ReadonlySet<string> | undefined {
     return this.#sources.get(remoteDir);
@@ -219,16 +225,26 @@ export class Checker {
       for (const dir of this.#hostStates.keys()) if (dir !== remote.dir) this.#hostStates.delete(dir);
     }
     const state = getOrCreate(this.#remoteStates, remote.dir, (): RemoteState => ({ cache: new Map(), current: {}, base: {} }));
-    const program = openRemote(remote, this.#configsOf(remote, sys), sys, state, state.current, this.#generation);
+    const nested = nestedRemotes(remote, apps);
+    const linked = nested.size > 1 ? this.#linkedApps(nested, sys) : [];
+    const program = openRemote(remote, this.#configsOf(remote, sys), sys, state, state.current, this.#generation, linked);
     this.#sources.set(remote.dir, program.sources);
-    const baseRemote = loadApps(this.root, remote.entries, baseSys).find((app) => app.name === remote.name && app.dir === remote.dir);
+    const baseApps = loadApps(this.root, [...new Set([...nested.keys()].flatMap((app) => app.entries))], baseSys);
+    const atBase = (app: FederationApp) => baseApps.find((other) => other.name === app.name && other.dir === app.dir);
+    const baseRemote = atBase(remote);
     const baseProgram = baseRemote && attempt(() => {
       const configChanged = [...base.keys()].some((file) => /\/tsconfig[^/]*\.json$/.test(file));
       const configs = configChanged ? readTsConfigs(baseRemote, baseSys, this.settings.customConditions) : this.#configsOf(remote, sys);
-      return openRemote(baseRemote, configs, baseSys, state, state.base, this.#generation);
+      const baseLinked = linked.map(({ app, remotes, options }): LinkedApp => ({
+        app, options, remotes: new Map([...remotes].map(([alias, target]) => [alias, { ...target, exposes: atBase(target)?.exposes ?? new Map() }])),
+      }));
+      return openRemote(baseRemote, configs, baseSys, state, state.base, this.#generation, baseLinked);
     });
     const edited = [...new Set([...base.keys(), ...current.keys()])];
-    const outside = edited.some((file) => !file.startsWith(`${remote.dir}/`) && (program.sources.has(file) || baseProgram?.sources.has(file)));
+    const reached = edited.filter((file) => program.sources.has(file) || baseProgram?.sources.has(file));
+    const ownerOf = (file: string) => [...nested.keys()].filter(({ dir }) => file.startsWith(`${dir}/`)).sort((a, b) => b.dir.length - a.dir.length)[0];
+    const owners = new Set<FederationApp | undefined>(reached.map(ownerOf));
+    const outside = owners.has(undefined);
     const contract = program.contract(outside);
     const baseContract = baseProgram?.contract(outside);
     for (const key of contract.untyped) warnings.push(`${remote.name}/${key}: 타입을 만들 수 없어 검사하지 않음`);
@@ -239,8 +255,12 @@ export class Checker {
       : () => false;
     const changed = new Set([...contract.entries.keys()].filter(isChanged));
     const nothingToCheck = !changed.size && !removed.size;
+    // 이 remote의 파일을 고쳤어도 그 파일의 공개 타입이 그대로면 원인은 여기서 쓰는 다른 remote다.
+    const isOwn = removed.size > 0 || outside || reached.some((file) => ownerOf(file) === remote && baseContract?.files.get(file + VIRTUAL_SUFFIX) !== contract.files.get(file + VIRTUAL_SUFFIX));
+    const causedBy = changed.size && !isOwn ? [...owners].flatMap((app) => (app && app !== remote ? [app.dir] : [])) : [];
     return {
       ...report,
+      ...(causedBy.length ? { causedBy } : {}),
       exposes: exposes((key) => changed.has(key)),
       hosts: checkHosts(skipUnchanged && nothingToCheck ? undefined : { contract, baseContract: changed.size ? baseContract : undefined, changed, removed }),
     };
@@ -419,6 +439,21 @@ export function hostsOf(remote: FederationApp, apps: readonly FederationApp[]): 
   });
 }
 
+/** remote 자신과, 직접 또는 다른 remote를 거쳐 쓰는 remote. 값은 각 앱이 import에 쓰는 alias → remote다. */
+export function nestedRemotes(remote: FederationApp, apps: readonly FederationApp[]): Map<FederationApp, Map<string, FederationApp>> {
+  const found = new Map([[remote, new Map<string, FederationApp>()]]);
+  for (const [host, remotes] of found) {
+    const names = new Set(host.remotes.values());
+    for (const target of apps) {
+      if (!names.has(target.name) || target.isExternal || !target.exposes.size) continue;
+      const { aliases } = hostsOf(target, apps).find(({ app }) => app === host) ?? { aliases: [] };
+      for (const alias of aliases) remotes.set(alias, target);
+      if (aliases.length && !found.has(target)) found.set(target, new Map());
+    }
+  }
+  return found;
+}
+
 function sharedDepth(a: string, b: string): number {
   const [x, y] = [a.split('/'), b.split('/')];
   const different = x.findIndex((part, index) => part !== y[index]);
@@ -471,7 +506,7 @@ function updateProgram(
     readFile: (path) => {
       const text = contract.files.get(path) ?? sys.readFile(path);
       if (text === undefined || path.includes('/node_modules/')) return text;
-      return path.endsWith('.d.ts') ? removeAmbientRemotes(path, text, aliases) : enableRemoteErrors(text, aliases);
+      return path.endsWith('.d.ts') ? removeAmbientRemotes(path, text, (specifier) => exposeKey(specifier, aliases) !== undefined) : enableRemoteErrors(text, aliases);
     },
   };
   const host = createHost(options, view, state.cache);
@@ -493,18 +528,6 @@ function updateProgram(
   return { program, resolve: (specifier, file) => resolve(specifier, file).resolvedModule?.resolvedFileName };
 }
 
-/** `declare module 'cart/…'`는 실제 타입보다 우선하므로, 위치를 유지한 채 지운다. */
-function removeAmbientRemotes(path: string, text: string, aliases: string[]): string {
-  if (!text.includes('declare module')) return text;
-  const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest);
-  if (ts.isExternalModule(source)) return text;
-  for (const node of source.statements) {
-    if (!ts.isModuleDeclaration(node) || !ts.isStringLiteral(node.name) || exposeKey(node.name.text, aliases) === undefined) continue;
-    text = text.slice(0, node.pos) + text.slice(node.pos, node.end).replace(/[^\r\n]/g, ' ') + text.slice(node.end);
-  }
-  return text;
-}
-
 /**
  * remote import 바로 위의 @ts-ignore는 타입 파일이 없을 때를 위한 것이 많은데, 실제 불일치까지 숨긴다.
  * 위치를 유지한 채 무력화한다. 원래 있던 오류는 base와 비교할 때 걸러진다.
@@ -519,15 +542,6 @@ function enableRemoteErrors(text: string, aliases: string[]): string {
     if (isRemoteImport) lines[index] = line.replace(/@ts-(ignore|expect-error)/g, '@ts_$1');
   }
   return lines.join('\n');
-}
-
-/** 'cart/Button' → 'Button', 'cart' → '', 무관한 specifier → undefined. Vite의 '?…' 옵션은 뺀다. */
-function exposeKey(specifier: string, aliases: string[]): string | undefined {
-  for (const alias of aliases) {
-    if (specifier === alias) return '';
-    if (specifier.startsWith(`${alias}/`)) return specifier.slice(alias.length + 1).replace(/\?.*$/, '');
-  }
-  return undefined;
 }
 
 /** 타입 오류. remote 모듈을 못 찾는 오류는 removed로 따로 다루므로 뺀다. */

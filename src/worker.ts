@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { Checker, hostsOf, type CheckerSettings, type Report } from './check.ts';
+import { Checker, hostsOf, nestedRemotes, type CheckerSettings, type Report } from './check.ts';
 import { isConfigFile, stackOf, type FederationApp } from './federation.ts';
 import { gitBase } from './git.ts';
 import type { Overlay } from './files.ts';
@@ -46,8 +46,10 @@ const remotes = () => apps.filter((app) => app.exposes.size || app.isExternal);
 const contains = (remote: FederationApp, file: string) => {
   const sources = checker.sourcesOf(remote.dir);
   if (inside(remote.dir, file) || sources?.has(file)) return true;
-  // 아직 remote가 쓰는 파일을 모르면, 어느 앱에도 속하지 않는 공용 파일은 관련 있다고 본다.
-  return !sources && !apps.some((app) => inside(app.dir, file));
+  // 아직 remote가 쓰는 파일을 모르면, 어느 앱에도 속하지 않는 공용 파일과 이 remote가 쓰는 다른 remote의 파일은 관련 있다고 본다.
+  if (sources) return false;
+  const nested = nestedRemotes(remote, apps);
+  return apps.every((app) => nested.has(app) || !inside(app.dir, file));
 };
 
 process.on('message', (request: Request) => {

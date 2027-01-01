@@ -76,3 +76,26 @@ test('커밋하지 않은 변경이 있으면 사용처를 먼저 보내고 깨�
   const { reports } = await request({});
   assert.deepEqual(reports.map((report) => [report.hosts.flatMap((host) => host.usages).length, breakages([report])]), [[7, 0], [7, 2]]);
 });
+
+test('remote가 쓰는 다른 remote를 고치면 그 remote도 다시 검사한다', async (t) => {
+  const { root, request } = start(t, { git: true });
+  const write = (file: string, text: string) => {
+    mkdirSync(join(root, file, '..'), { recursive: true });
+    writeFileSync(join(root, file), text);
+  };
+  write('ui/vite.config.ts', `export default { plugins: [federation({ name: 'ui', exposes: { './size': './size.ts' } })] };`);
+  write('ui/package.json', '{}');
+  write('ui/size.ts', 'export const size = 1;');
+  write('mid/vite.config.ts', `export default { plugins: [federation({ name: 'mid', exposes: { './size': './size.ts' }, remotes: { ui: 'ui@x' } })] };`);
+  write('mid/package.json', '{}');
+  write('mid/size.ts', `export * from 'ui/size';`);
+  write('top/vite.config.ts', `export default { plugins: [federation({ name: 'top', remotes: { mid: 'mid@x' } })] };`);
+  write('top/package.json', '{}');
+  write('top/use.ts', `import { size } from 'mid/size';\nsize.toFixed();`);
+  execFileSync('git', ['add', '.'], { cwd: root });
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'nested'], { cwd: root });
+  assert.equal(breakages((await request({})).reports), 0);
+  write('ui/size.ts', `export const size = 'a';`);
+  const { reports } = await request({ files: [join(root, 'ui/size.ts')] });
+  assert.deepEqual(reports.flatMap(({ remote, hosts }) => hosts.flatMap((host) => host.breakages.map(({ line }) => [remote, host.name, line]))), [['mid', 'top', 2]]);
+});

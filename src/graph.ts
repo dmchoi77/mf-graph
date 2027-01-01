@@ -10,6 +10,8 @@ export interface GraphNode {
   exposes: { key: string; changed: boolean }[];
   /** workspace에 소스가 없어 사용처만 아는 remote. exposes에는 쓰고 있는 것만 있다. */
   isExternal: boolean;
+  /** 다른 remote의 변경 때문에 타입이 바뀌었으면 그 remote */
+  causedBy?: string[];
   /** 정적으로 읽지 못해 그래프에서 빠졌을 수 있는 설정 */
   unreadable: string[];
 }
@@ -41,7 +43,7 @@ export function buildGraph(apps: readonly AppIndex[], reports: ReadonlyMap<strin
       const changed = new Set(reports.get(dir)?.exposes.filter((expose) => expose.changed).map(({ key }) => key));
       const used = new Set(edges.filter(({ to }) => to === dir).flatMap(({ usages }) => usages?.map(({ expose }) => expose) ?? []));
       const keys = isExternal ? [...used].sort() : exposes;
-      return { id: dir, name: names.get(dir)!, stack, exposes: keys.map((key) => ({ key, changed: changed.has(key) })), isExternal, unreadable };
+      return { id: dir, name: names.get(dir)!, stack, exposes: keys.map((key) => ({ key, changed: changed.has(key) })), isExternal, unreadable, causedBy: reports.get(dir)?.causedBy };
     });
   return { nodes, edges };
 }
@@ -70,6 +72,22 @@ export function overview({ nodes, edges }: Graph): Overview {
   }
   result.impact.sort((a, b) => b.usages - a.usages || b.hosts - a.hosts);
   return result;
+}
+
+/** 이 remote를 쓰는 앱을 거쳐 영향받을 수 있는 앱. 직접 쓰는 앱은 뺀다. via는 바로 앞에서 거치는 앱이다. */
+export function indirectHosts({ edges }: Graph, id: string): { id: string; via: string }[] {
+  const hostsOf = (remote: string) => edges.filter(({ to, usages }) => to === remote && usages?.length).map(({ from }) => from);
+  const direct = hostsOf(id);
+  const seen = new Set([id, ...edges.filter(({ to }) => to === id).map(({ from }) => from)]);
+  const found = direct.map((host) => ({ id: host, via: id }));
+  for (const { id: via } of found) {
+    for (const host of hostsOf(via)) {
+      if (seen.has(host)) continue;
+      seen.add(host);
+      found.push({ id: host, via });
+    }
+  }
+  return found.slice(direct.length);
 }
 
 /** 화면에 보여줄 이름. 이름이 겹치는 앱은 폴더로 구분한다. */

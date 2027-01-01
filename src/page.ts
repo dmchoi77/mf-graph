@@ -1,5 +1,5 @@
 import type { Location } from './check.ts';
-import { layout, overview, rowsOf, type Graph, type GraphEdge, type GraphNode } from './graph.ts';
+import { indirectHosts, layout, overview, rowsOf, type Graph, type GraphEdge, type GraphNode } from './graph.ts';
 import { LANGUAGES, page, pickLanguage, type Language } from './i18n.ts';
 import { ICONS } from './icons.ts';
 import type { Problem } from './worker.ts';
@@ -94,7 +94,7 @@ function render() {
 
 function renderSummary(broken: GraphEdge[]) {
   const { graph, base, busy, problems } = view!;
-  const remotes = [...new Set(broken.map(({ to }) => to))];
+  const remotes = [...new Set(broken.flatMap(({ to }) => nodeOf(to).causedBy ?? [to]))];
   const cause = remotes.length === 1 ? nameOf(remotes[0]!) : text.remotes(remotes.length);
   const apps = new Set(broken.map(({ from }) => from)).size;
   const isChecked = graph.nodes.some(({ exposes, isExternal }) => exposes.length && !isExternal);
@@ -321,6 +321,9 @@ function reasons(edges: readonly GraphEdge[]) {
   return [...groupBy(breakages, ({ reason }) => reason)].map(([reason, places]) => element('div', 'reason', element('h4', '', reason), ...files(places)));
 }
 
+/** 이 앱이 아니라 여기서 쓰는 remote가 바뀐 경우 */
+const origin = ({ causedBy }: GraphNode) => (causedBy ? [element('p', 'dim', text.causedBy(causedBy.map(nameOf).join(', ')))] : []);
+
 const dim = (label: string) => element('span', 'dim', label);
 const section = (title: string, tags: Node[], ...children: Node[]) => element('section', '', element('h3', '', title, ...tags), ...children);
 
@@ -365,7 +368,7 @@ function renderOverview(): Node[] {
   ];
   return [
     element('h2', '', text.overview),
-    ...broken.map(([to, edges]) => element('section', 'broken', appRow(to, text.brokenPlaces(sum(edges, ({ breakages }) => breakages.length))), ...reasons(edges))),
+    ...broken.map(([to, edges]) => element('section', 'broken', appRow(to, text.brokenPlaces(sum(edges, ({ breakages }) => breakages.length))), ...origin(nodeOf(to)), ...reasons(edges))),
     ...(graph.nodes.some(({ exposes, isExternal }) => exposes.length && !isExternal) ? [section(
       text.changedTypes, changed.length ? [element('span', 'note changed', text.items(changed.length))] : [],
       ...(changed.length
@@ -392,7 +395,7 @@ function renderDetail(node: GraphNode): Node[] {
     element('h2', '', appIcon(node, 'tile'), node.name),
     element('div', 'tags', ...roles.map((role) => element('span', `note ${role}`, role)), ...node.stack.map((label) => element('span', 'note', icon(label), label))),
     ...(node.isExternal ? [element('p', 'dim', text.externalDetail)] : []),
-    ...(broken.length ? [element('section', 'broken', ...broken)] : []),
+    ...(broken.length ? [element('section', 'broken', ...origin(node), ...broken)] : node.causedBy ? origin(node) : []),
   ];
   if (node.unreadable.length) {
     nodes.push(section(text.unreadable, [dim(text.unreadableDetail)], ...node.unreadable.map((code) => element('pre', '', code))));
@@ -404,7 +407,12 @@ function renderDetail(node: GraphNode): Node[] {
       .toSorted((a, b) => (b.usages?.length ?? 0) - (a.usages?.length ?? 0))
       .map(({ from, usages, breakages }) =>
         appRow(from, breakages.length ? text.usedAndBroken(usages?.length ?? 0, breakages.length) : !usages ? text.finding : usages.length ? text.places(usages.length) : text.configOnly, { share: (usages?.length ?? 0) / most, isBroken: breakages.length > 0 }));
-    nodes.push(section(text.affectedApps, [element('span', 'note', text.items(incoming.filter(({ usages }) => usages?.length).length))], ...rows));
+    const indirect = indirectHosts(view!.graph, node.id);
+    rows.push(...indirect.map(({ id, via }) => {
+      const broken = nodeOf(via).causedBy?.includes(node.id) ? edges.find(({ from, to }) => from === id && to === via)!.breakages.length : 0;
+      return appRow(id, `${text.indirect(nameOf(via))}${broken ? `, ${text.brokenPlaces(broken)}` : ''}`, { isBroken: broken > 0 });
+    }));
+    nodes.push(section(text.affectedApps, [element('span', 'note', text.items(incoming.filter(({ usages }) => usages?.length).length + indirect.length))], ...rows));
   }
   const isKnown = incoming.every((edge) => edge.usages);
   const usages = incoming.flatMap((edge) => (edge.usages ?? []).map((usage) => ({ app: edge.from, location: usage, expose: usage.expose, note: usage.checked === false ? text.notTyped : '' })));
