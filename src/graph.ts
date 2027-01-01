@@ -44,6 +44,32 @@ export function buildGraph(apps: readonly AppIndex[], reports: ReadonlyMap<strin
   return { nodes, edges };
 }
 
+export interface Overview {
+  /** 공개 타입이 바뀐 expose와 그것을 쓰는 앱 */
+  changed: { id: string; key: string; hosts: string[]; usages: number }[];
+  /** 사용처가 많은 순서로 나열한 remote */
+  impact: { id: string; hosts: number; usages: number }[];
+  /** 사용처를 찾지 못한 expose. 아직 찾는 중인 remote는 뺀다. */
+  unused: { id: string; keys: string[] }[];
+}
+
+export function overview({ nodes, edges }: Graph): Overview {
+  const result: Overview = { changed: [], impact: [], unused: [] };
+  for (const { id, exposes, isExternal } of nodes) {
+    const incoming = edges.filter(({ to }) => to === id);
+    const usagesOf = (key: string) => incoming.flatMap(({ from, usages }) => (usages ?? []).filter(({ expose }) => expose === key).map(() => from));
+    for (const { key, changed } of exposes) {
+      if (changed) result.changed.push({ id, key, hosts: [...new Set(usagesOf(key))], usages: usagesOf(key).length });
+    }
+    const using = incoming.filter(({ usages }) => usages?.length);
+    if (using.length) result.impact.push({ id, hosts: using.length, usages: using.reduce((total, { usages }) => total + usages!.length, 0) });
+    const keys = exposes.filter(({ key }) => !usagesOf(key).length).map(({ key }) => key);
+    if (keys.length && !isExternal && incoming.every(({ usages }) => usages)) result.unused.push({ id, keys });
+  }
+  result.impact.sort((a, b) => b.usages - a.usages || b.hosts - a.hosts);
+  return result;
+}
+
 /** 화면에 보여줄 이름. 이름이 겹치는 앱은 폴더로 구분한다. */
 function labels(apps: readonly AppIndex[]): Map<string, string> {
   const paths = apps.filter(({ isExternal }) => !isExternal).map(({ dir }) => dir.split('/'));

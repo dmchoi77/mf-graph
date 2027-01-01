@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Report } from '../src/check.ts';
-import { buildGraph, layout, type Graph } from '../src/graph.ts';
+import { buildGraph, layout, overview, type Graph } from '../src/graph.ts';
 
 /** '*'가 붙은 앱은 expose가 있다. */
 function graph(names: string[], links: [from: string, to: string][]): Graph {
@@ -51,4 +51,17 @@ test('이름이 겹치는 앱만 폴더로 구분한다', () => {
   const app = (dir: string, name: string) => ({ dir, name, exposes: ['A'], isExternal: false, unreadable: [], remotes: [] });
   const { nodes } = buildGraph([app('/w/react/host', 'host'), app('/w/vue/host', 'host'), app('/w/vue/island', 'island')], new Map());
   assert.deepEqual(nodes.map(({ name }) => name), ['react/host', 'vue/host', 'island']);
+});
+
+test('바뀐 expose, 영향이 큰 remote, 쓰지 않는 expose를 모은다', () => {
+  const usage = (expose: string) => ({ file: '/w/a.ts', line: 1, column: 1, expose });
+  const { nodes } = graph(['shell', 'admin', 'cart*', 'kit*', 'busy*'], []);
+  nodes[2]!.exposes = [{ key: 'A', changed: true }, { key: 'B', changed: false }];
+  const edge = (from: string, to: string, usages?: ReturnType<typeof usage>[]) => ({ from, to, usages, breakages: [] });
+  const edges = [edge('shell', 'kit', [usage('A')]), edge('shell', 'cart', [usage('A'), usage('A')]), edge('admin', 'cart', [usage('A')]), edge('admin', 'busy')];
+  assert.deepEqual(overview({ nodes, edges }), {
+    changed: [{ id: 'cart', key: 'A', hosts: ['shell', 'admin'], usages: 3 }],
+    impact: [{ id: 'cart', hosts: 2, usages: 3 }, { id: 'kit', hosts: 1, usages: 1 }],
+    unused: [{ id: 'cart', keys: ['B'] }],
+  });
 });
