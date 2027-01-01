@@ -99,7 +99,7 @@ npx mf-graph --base origin/main    # main과 갈라진 뒤의 변경을 비교
 - **컴포넌트 파일:** `.vue`, `.svelte`, `.astro`, `.gts`는 스크립트만 읽는다. 템플릿에서 넘기는 값과 컴포넌트 파일을 직접 expose한 타입은 비교하지 않는다.
 - **Nuxt:** `<RemoteXxx>` 태그는 사용처와 expose 삭제만 찾는다. `<component :is>`와 `#components` import는 찾지 못한다.
 - **중첩 remote:** 중간 remote가 다른 저장소에 있거나 JavaScript, `.vue`이면 그 너머는 확인하지 못한다.
-- **마지막 expose 삭제:** remote의 expose를 모두 지우면 `외부`로 바뀌고 문제로 표시되지 않는다.
+- **remote 삭제:** remote의 Module Federation 설정을 통째로 지우거나 이름을 바꾸면, 아직 쓰고 있는 host에는 `외부`로 보이고 문제로 표시되지 않는다.
 - **런타임 등록:** `init({ remotes })`로만 등록한 remote는 찾지 못한다.
 - **코드로 만든 설정:** `` `cart${id}` `` 같은 이름은 host의 import와 맞춰 잇는다. 읽지 못한 설정이 남으면 화면 위쪽에 알린다.
 

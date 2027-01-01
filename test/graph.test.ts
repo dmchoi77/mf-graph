@@ -58,6 +58,9 @@ test('links apps from the config alone before the check ends, and adds the resul
   assert.deepEqual(buildGraph(apps, new Map([['/w/cart', { ...report, hosts: [] }]])).edges[0]!.usages, []);
   const after = buildGraph(apps, new Map([['/w/cart', report]]));
   assert.deepEqual([after.edges[0]!.usages!.length, after.edges[0]!.breakages.length, after.nodes[1]!.exposes], [1, 1, [{ key: 'Button', changed: true }]]);
+  // A remote whose last expose was removed stays as long as a host is connected to it.
+  const emptied = apps.map((app) => ({ ...app, exposes: [] }));
+  assert.deepEqual(buildGraph(emptied, new Map()).nodes.map(({ name }) => name), ['shell', 'cart']);
 });
 
 test('tells only apps with the same name apart by folder', () => {

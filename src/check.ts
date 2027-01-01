@@ -124,14 +124,15 @@ export class Checker {
   }
 
   /** Use sameFiles only when no file was added or removed and the bundler and TypeScript configs are unchanged. */
-  apps(current: Overlay = new Map(), sameFiles = false): FederationApp[] {
+  apps(current: Overlay = new Map(), sameFiles = false, base: Overlay = new Map()): FederationApp[] {
     const sys = overlaySystem(current);
     if (!this.#entries || !sameFiles) {
       this.#entries = findEntries(this.root, sys);
       this.#generation++;
       this.#configs.clear();
     }
-    const apps = loadApps(this.root, this.#entries, sys, this.settings.remoteAlias);
+    const before = base.size || current.size ? loadApps(this.root, this.#entries, overlaySystem(base)) : [];
+    const apps = loadApps(this.root, this.#entries, sys, this.settings.remoteAlias, before);
     for (const app of apps) {
       const others = apps.filter((other) => other !== app);
       for (const [alias, name] of app.remotes) app.remotes.set(alias, remoteNamed(name, others)?.name ?? name);
@@ -190,7 +191,7 @@ export class Checker {
   }
 
   /** Finds host code that was fine with the remote at the base but breaks with the remote as it is now. remote is a name or a folder. */
-  check(remoteId: string, base: Overlay, { current = new Map(), apps = this.apps(current), skipUnchanged = false }: CheckOptions = {}): Report {
+  check(remoteId: string, base: Overlay, { current = new Map(), apps = this.apps(current, false, base), skipUnchanged = false }: CheckOptions = {}): Report {
     const baseSys = overlaySystem(base);
     const sys = overlaySystem(current);
     const remote = apps.find((app) => app.dir === remoteId) ?? apps.find((app) => app.name === remoteId);
@@ -430,7 +431,7 @@ function importersOf(scan: HostScan, resolve: (specifier: string, file: string) 
 
 /** Apps that use the remote, and their aliases for it. If several remotes share a name, the one in the closest folder is used. */
 export function hostsOf(remote: FederationApp, apps: readonly FederationApp[]): { app: FederationApp; aliases: string[] }[] {
-  const namesakes = apps.filter((app) => app.name === remote.name && app.exposes.size);
+  const namesakes = apps.filter((app) => app.name === remote.name && app.isRemote);
   return apps.flatMap((app) => {
     const aliases = [...app.remotes].filter(([, name]) => name === remote.name).map(([alias]) => alias);
     if (!aliases.length || app === remote) return [];
@@ -445,7 +446,7 @@ export function nestedRemotes(remote: FederationApp, apps: readonly FederationAp
   for (const [host, remotes] of found) {
     const names = new Set(host.remotes.values());
     for (const target of apps) {
-      if (!names.has(target.name) || target.isExternal || !target.exposes.size) continue;
+      if (!names.has(target.name) || !target.isRemote) continue;
       const { aliases } = hostsOf(target, apps).find(({ app }) => app === host) ?? { aliases: [] };
       for (const alias of aliases) remotes.set(alias, target);
       if (aliases.length && !found.has(target)) found.set(target, new Map());

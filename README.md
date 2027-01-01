@@ -99,7 +99,7 @@ npx mf-graph --base origin/main    # compare with where you branched off main
 - **Component files:** only the scripts of `.vue`, `.svelte`, `.astro` and `.gts` files are read. Values passed in templates, and the types of component files that are exposed directly, are not compared.
 - **Nuxt:** for `<RemoteXxx>` tags, only uses and removed exposes are found. `<component :is>` and `#components` imports are not found.
 - **Nested remotes:** if the remote in the middle is in another repository, or is JavaScript or `.vue`, nothing beyond it is checked.
-- **Removing the last expose:** if you remove every expose of a remote, it turns into `External` and no issue is reported.
+- **Removing a remote:** if you remove the whole Module Federation config of a remote or rename it, hosts that still use it show it as `External` and no issue is reported.
 - **Runtime registration:** remotes registered only with `init({ remotes })` are not found.
 - **Computed config:** a name such as `` `cart${id}` `` is matched against the imports in your hosts. If some config still cannot be read, the top of the page says so.
 
