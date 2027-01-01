@@ -101,6 +101,7 @@ In CI, install packages first and fetch the history that `--base` needs, e.g. `f
 
 "No compatibility issues" means that none were found outside the cases below.
 
+- **Windows:** not tested yet. Issues may be missed.
 - **JavaScript:** only uses and removed exposes are found.
 - **Component files:** only the scripts of `.vue`, `.svelte`, `.astro` and `.gts` files are read. Values passed in templates, and the types of component files that are exposed directly, are not compared.
 - **Nuxt:** for `<RemoteXxx>` tags, only uses and removed exposes are found. `<component :is>` and `#components` imports are not found.

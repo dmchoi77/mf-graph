@@ -101,6 +101,7 @@ CI에서는 패키지를 먼저 설치하고 `--base`에 필요한 커밋 기록
 
 "호환성 문제가 없습니다"는 아래를 뺀 범위에서 찾지 못했다는 뜻이다.
 
+- **Windows:** 아직 테스트하지 않았다. 문제를 놓칠 수 있다.
 - **JavaScript:** 사용처와 expose 삭제만 찾는다.
 - **컴포넌트 파일:** `.vue`, `.svelte`, `.astro`, `.gts`는 스크립트만 읽는다. 템플릿에서 넘기는 값과 컴포넌트 파일을 직접 expose한 타입은 비교하지 않는다.
 - **Nuxt:** `<RemoteXxx>` 태그는 사용처와 expose 삭제만 찾는다. `<component :is>`와 `#components` import는 찾지 못한다.
