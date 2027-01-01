@@ -48,13 +48,25 @@ h1 { margin: 0; padding-right: 24px; border-right: 1px solid var(--line); font-s
 .problem { flex-basis: 100%; margin: 0; color: var(--warning); white-space: pre-wrap; }
 
 #scroll { overflow-x: auto; padding: 20px 24px 28px; background: radial-gradient(circle, color-mix(in srgb, var(--dim) 24%, transparent) 1px, transparent 1.2px) 0 0 / 22px 22px local; }
-#graph { position: relative; }
+#graph { position: relative; transform-origin: 0 0; }
 #graph > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .heading { position: absolute; top: -4px; display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 650; white-space: nowrap; }
 .heading::before { content: ''; width: 8px; height: 8px; border-radius: 3px; background: currentColor; }
 .heading.host { color: var(--host); }
 .heading.remote { color: var(--remote); }
 .heading span { font-weight: 400; color: var(--dim); }
+
+#tools { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: 8px; padding: 6px 24px; border-bottom: 1px solid var(--line); background: var(--surface); }
+#tools[hidden] { display: none; }
+#tools input { width: 210px; min-width: 0; height: 30px; box-sizing: border-box; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--canvas); color: var(--text); font: inherit; font-size: 13px; }
+#tools input:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+#tools .dim { min-width: 36px; font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.zoom { display: flex; margin-left: auto; }
+.zoom button { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--dim); }
+.zoom button:hover:enabled { background: color-mix(in srgb, var(--text) 7%, transparent); color: var(--text); }
+.zoom button:disabled { opacity: 0.4; cursor: default; }
+.zoom .percent { width: 48px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.zoom svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
 .icon { --brand: var(--text); flex: none; display: inline-grid; place-items: center; width: 14px; height: 14px; color: color-mix(in oklab, var(--brand) 78%, var(--text)); font-size: 11px; font-weight: 700; line-height: 1; }
 .icon svg { width: 100%; height: 100%; fill: currentColor; }
@@ -64,13 +76,16 @@ h1 { margin: 0; padding-right: 24px; border-right: 1px solid var(--line); font-s
 .node {
   position: absolute; display: flex; align-items: center; gap: 12px; height: 58px; box-sizing: border-box; padding: 0 12px;
   border: 1px solid var(--line); border-radius: 14px; background: var(--surface); box-shadow: 0 1px 2px rgb(0 0 0 / 0.05), 0 4px 12px rgb(0 0 0 / 0.04);
-  text-align: left; line-height: 1.4; cursor: grab; -webkit-user-select: none; user-select: none; transition: box-shadow 0.15s, border-color 0.15s;
+  scroll-margin: 84px 24px; text-align: left; line-height: 1.4; cursor: grab; -webkit-user-select: none; user-select: none; transition: box-shadow 0.15s, border-color 0.15s;
 }
 .body { flex: 1; min-width: 0; }
 .node .name { display: block; font-size: 14.5px; }
 .facts { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; }
 .name, .stack { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .compact .tile, .compact .stack { display: none; }
+.far .facts, .far .heading span { display: none; }
+.far .node .name { font-size: 24px; }
+.far .heading { top: -12px; font-size: 24px; }
 .name { font-weight: 650; }
 .stack { color: var(--dim); }
 .stack .icon { margin-right: 4px; vertical-align: -2px; }
@@ -114,6 +129,9 @@ circle.remote { fill: var(--remote); }
   body { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 440px; height: 100vh; }
   header { grid-column: 1 / -1; }
   #scroll, #detail { overflow: auto; }
+  #scroll { grid-area: 2 / 1; padding-bottom: 76px; }
+  #detail { grid-area: 2 / 2; }
+  #tools { grid-area: 2 / 1; place-self: end start; position: relative; margin: 0 0 16px 16px; padding: 5px; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 2px 4px rgb(0 0 0 / 0.06), 0 10px 24px rgb(0 0 0 / 0.12); }
   #detail { border-top: 0; border-left: 1px solid var(--line); }
 }
 h2 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0; font-size: 20px; font-weight: 650; overflow-wrap: anywhere; }

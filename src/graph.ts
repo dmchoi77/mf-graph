@@ -90,6 +90,13 @@ export function indirectHosts({ edges }: Graph, id: string): { id: string; via: 
   return found.slice(direct.length);
 }
 
+/** Apps whose name or exposes contain the query */
+export function search({ nodes }: Graph, query: string): Set<string> {
+  const wanted = query.trim().toLowerCase();
+  const found = nodes.filter(({ name, exposes }) => wanted && [name, ...exposes.map(({ key }) => key)].some((label) => label.toLowerCase().includes(wanted)));
+  return new Set(found.map(({ id }) => id));
+}
+
 /** Names to show. Apps with the same name are told apart by folder. */
 function labels(apps: readonly AppIndex[]): Map<string, string> {
   const paths = apps.filter(({ isExternal }) => !isExternal).map(({ dir }) => dir.split('/'));

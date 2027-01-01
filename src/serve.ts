@@ -93,6 +93,7 @@ const PAGE = `<!DOCTYPE html>
 </head>
 <body>
   <header><h1>mf-graph</h1><div id="summary" role="status"></div><div id="settings"></div></header>
+  <div id="tools" hidden></div>
   <div id="scroll"><div id="graph"></div></div>
   <section id="detail"></section>
   <script src="/page.js"></script>
