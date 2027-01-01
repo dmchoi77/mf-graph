@@ -25,7 +25,15 @@ npx mf-graph
 
 Your browser opens, and the page updates whenever you save a file or commit.
 
-To keep it in your project, run `npm install -D mf-graph` and add a script. Then run `npm run graph`.
+To keep it in your project, install it at the root of your monorepo with the package manager the project uses.
+
+```sh
+npm install -D mf-graph
+pnpm add -Dw mf-graph
+yarn add -D mf-graph     # Yarn 1: yarn add -DW mf-graph
+```
+
+Add a script to the root `package.json`, and run it with `npm run graph`, `pnpm graph` or `yarn graph`.
 
 ```json
 {
