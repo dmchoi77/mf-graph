@@ -108,6 +108,10 @@ settings:
 importers:
 
   .:
+    dependencies:
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
     devDependencies:
       '@module-federation/runtime':
         specifier: ^2.9.7
@@ -127,9 +131,6 @@ importers:
       rolldown:
         specifier: ^1.6.0
         version: 1.6.0
-      typescript:
-        specifier: 6.0.3
-        version: 6.0.3
 
 packages:
 

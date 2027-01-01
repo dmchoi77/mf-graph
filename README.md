@@ -125,4 +125,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 [MIT](LICENSE)
 
-The package includes TypeScript (Apache-2.0). Icons are from [Simple Icons](https://simpleicons.org) (CC0).
+Icons are from [Simple Icons](https://simpleicons.org) (CC0).

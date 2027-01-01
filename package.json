@@ -33,9 +33,12 @@
     "typecheck": "tsc -p .",
     "start": "pnpm build && node dist/serve.js",
     "test": "pnpm build && node --test test/*.test.ts",
-    "build": "rm -rf dist && rolldown -c && cp src/page.css dist/ && cp node_modules/typescript/lib/lib.*.d.ts dist/ && cp node_modules/typescript/LICENSE.txt dist/TypeScript-LICENSE.txt && cp node_modules/typescript/ThirdPartyNoticeText.txt dist/TypeScript-ThirdPartyNotices.txt",
+    "build": "rm -rf dist && rolldown -c && cp src/page.css dist/",
     "lint": "oxlint --deny-warnings",
     "prepack": "pnpm build"
+  },
+  "dependencies": {
+    "typescript": "6.0.3"
   },
   "devDependencies": {
     "@module-federation/runtime": "^2.9.7",
@@ -43,7 +46,6 @@
     "@types/react": "^19.3.4",
     "oxlint": "^1.100.0",
     "react": "^19.3.1",
-    "rolldown": "^1.6.0",
-    "typescript": "6.0.3"
+    "rolldown": "^1.6.0"
   }
 }
