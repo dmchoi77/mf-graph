@@ -5,6 +5,8 @@ export interface FederationApp {
   name: string;
   /** 설정의 name을 읽지 못해 폴더 이름을 쓴 경우 true */
   nameGuessed: boolean;
+  /** name을 `remoteApp${id}`처럼 만들어 쓰면, 만들어질 수 있는 이름의 형태 */
+  namePattern?: RegExp;
   dir: string;
   root: string;
   /** 이 앱을 찾아낸 번들러 설정 파일 */
@@ -53,7 +55,7 @@ export function loadApps(root: string, entries: readonly string[], sys: ts.Syste
       const key = `${dir}\0${name}`;
       const known = name === undefined ? undefined : apps.get(key);
       const app: FederationApp = known ?? {
-        name: name ?? basename(dir), nameGuessed: name === undefined, dir, root,
+        name: name ?? basename(dir), nameGuessed: name === undefined, namePattern: nameNode && name === undefined ? namePattern(nameNode) : undefined, dir, root,
         entries: [], exposes: new Map(), remotes: new Map(), unreadable: [], unreadableRemotes: [], isHost: false,
       };
       if (!app.entries.includes(entry)) app.entries.push(entry);
@@ -72,6 +74,7 @@ export function loadApps(root: string, entries: readonly string[], sys: ts.Syste
     }
     for (const [key, path] of app.exposes) target.exposes.set(key, path);
     for (const [alias, name] of app.remotes) target.remotes.set(alias, name);
+    target.namePattern ??= app.namePattern;
     target.unreadable.push(...app.unreadable);
     target.unreadableRemotes.push(...app.unreadableRemotes);
     target.isHost ||= app.isHost;
@@ -85,6 +88,14 @@ export function loadApps(root: string, entries: readonly string[], sys: ts.Syste
     for (const { name } of remotes) app.remotes.set(remoteAlias.replace('{name}', name), name);
   }
   return found;
+}
+
+/** 이 이름으로 만들어지는 remote. 이름이 같은 것이 먼저이고, 여러 형태에 맞으면 추측하지 않는다. */
+export function remoteNamed(name: string, apps: readonly FederationApp[]): FederationApp | undefined {
+  const remotes = apps.filter((app) => app.exposes.size);
+  const exact = remotes.find((app) => app.name === name);
+  const similar = exact ? [] : remotes.filter((app) => app.namePattern?.test(name));
+  return exact ?? (similar.length === 1 ? similar[0] : undefined);
 }
 
 /** host가 쓰지만 workspace에 없는 remote */
@@ -269,6 +280,18 @@ function unwrap(node: ts.Expression): ts.Expression {
 function stringValue(node: ts.Expression): string | undefined {
   const value = unwrap(node);
   return ts.isStringLiteralLike(value) ? value.text : undefined;
+}
+
+/** `remoteApp${id}`와 id ? `remoteApp${id}` : 'remoteApp'을 정규식으로 바꾼다. 고정된 글자가 없으면 아무 이름에나 맞으므로 쓰지 않는다. */
+function namePattern(node: ts.Expression): RegExp | undefined {
+  const sources = (expression: ts.Expression): string[] => {
+    const value = unwrap(expression);
+    if (ts.isConditionalExpression(value)) return [...sources(value.whenTrue), ...sources(value.whenFalse)];
+    const texts = ts.isStringLiteralLike(value) ? [value.text] : ts.isTemplateExpression(value) ? [value.head.text, ...value.templateSpans.map(({ literal }) => literal.text)] : [];
+    return /\w/.test(texts.join('')) ? [texts.map((text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[^/]+')] : [];
+  };
+  const found = sources(node);
+  return found.length ? new RegExp(`^(?:${found.join('|')})$`) : undefined;
 }
 
 function nestedString(node: ts.Expression, key: string): string | undefined {

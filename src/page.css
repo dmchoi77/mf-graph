@@ -33,6 +33,7 @@ select { height: 30px; padding: 0 6px; border: 1px solid var(--line); border-rad
 h1 { margin: 0; font-size: 18px; font-weight: 650; }
 .status { flex: none; box-sizing: border-box; width: 10px; height: 10px; border-radius: 50%; background: var(--dim); }
 .status.broken { background: var(--bad); box-shadow: 0 0 0 4px color-mix(in srgb, var(--bad) 18%, transparent); }
+.status.incomplete { background: var(--warning); box-shadow: 0 0 0 4px color-mix(in srgb, var(--warning) 18%, transparent); }
 .status.ok { background: var(--ok); box-shadow: 0 0 0 4px color-mix(in srgb, var(--ok) 18%, transparent); }
 .status.busy { width: 14px; height: 14px; margin: 0 -2px; border: 2px solid var(--line); border-top-color: var(--accent); background: none; animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(1turn); } }
@@ -160,7 +161,7 @@ summary .name { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8p
 summary .note-text { flex: none; }
 details .file { margin-left: 27px; margin-right: 8px; }
 details .file:last-child { margin-bottom: 12px; }
-.file { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; margin-top: 10px; }
+.file { display: grid; grid-template: auto 1fr / minmax(0, 1fr) auto; gap: 0 12px; margin-top: 10px; }
 .title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
 .place, .line { border: 0; background: none; text-align: left; }
 .place { padding: 0; overflow-wrap: anywhere; }

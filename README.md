@@ -25,6 +25,7 @@ Webpack, Rspack, Rsbuild, Vite, Next.js, Modern.js, Astro 설정을 실행하지
 - 깨진 곳은 host와 remote가 같은 git 저장소에 있고 패키지가 설치되어 있어야 찾는다. 다른 저장소의 remote는 `외부`로 표시하고 사용처만 보여준다.
 - 타입 검사는 TypeScript만 지원한다. JavaScript는 사용처와 expose 삭제만 찾는다.
 - `.vue`, `.svelte`, `.astro`, `.gts`는 스크립트 부분만 읽는다. 템플릿에서 넘기는 값과 컴포넌트 파일을 직접 expose한 경우의 타입은 검사하지 않는다.
+- remote 이름을 `` `cart${id}` ``처럼 코드로 만들면 host의 import와 맞춰 잇는다. 읽지 못한 설정이 남으면 화면 위쪽에 알린다.
 - 런타임 `init({ remotes })`로만 등록한 remote와 Nuxt 설정은 지원하지 않는다.
 
 ## 개발

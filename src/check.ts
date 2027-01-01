@@ -4,7 +4,7 @@ import {
   createHost, declarationOptions, emitDeclaration, exposeText, findPackage, importsOf, openRemote, readTsConfigs, resolvedTo, resolveExpose, reuseProgram,
   sameContract, type Contract, type ProgramSlot, type RemoteState, type SourceCache,
 } from './contract.ts';
-import { externalRemotes, findEntries, loadApps, type FederationApp } from './federation.ts';
+import { externalRemotes, findEntries, loadApps, remoteNamed, type FederationApp } from './federation.ts';
 import { overlaySystem, sourcePath, type FileSystem, type Overlay } from './files.ts';
 
 export interface Location {
@@ -124,24 +124,38 @@ export class Checker {
       this.#configs.clear();
     }
     const apps = loadApps(this.root, this.#entries, sys, this.settings.remoteAlias);
+    for (const app of apps) {
+      const others = apps.filter((other) => other !== app);
+      for (const [alias, name] of app.remotes) app.remotes.set(alias, remoteNamed(name, others)?.name ?? name);
+    }
     for (const app of apps) if (app.isHost && !this.settings.remoteAlias) this.#inferRemotes(app, apps, sys);
     return [...apps, ...externalRemotes(apps, this.root)];
   }
 
   /** 설정에 적힌 것과 다른 import 형식을 host에서 찾는다. remote 이름이 들어 있고 실제 파일이나 패키지가 아닌 것이 remote다. */
   #inferRemotes(app: FederationApp, apps: readonly FederationApp[], sys: FileSystem) {
-    const names = new Set(apps.filter((other) => other.exposes.size && other !== app).map(({ name }) => name));
+    const others = apps.filter((other) => other !== app);
+    // 만들어 쓰는 이름은 비슷한 경로와 헷갈릴 수 있어, 설정을 다 읽지 못한 host에서만 찾는다.
+    const isPartial = app.unreadableRemotes.length > 0;
+    const names = new Map<string, string | undefined>();
+    const nameOf = (part: string) => {
+      if (!names.has(part)) {
+        const name = remoteNamed(part, others)?.name;
+        names.set(part, isPartial || name === part ? name : undefined);
+      }
+      return names.get(part);
+    };
     const found = new Map<string, string>();
     const local = new Set<string>();
     for (const { config, specifiers } of attempt(() => this.#scanHost(app, sys)) ?? []) {
       for (const [file, list] of specifiers) {
         for (const specifier of list) {
           const parts = specifier.split('/');
-          const index = parts.findIndex((part) => names.has(part));
+          const index = parts.findIndex((part) => nameOf(part) !== undefined);
           if (index < 0 || specifier.startsWith('.')) continue;
           const alias = parts.slice(0, index + 1).join('/');
           if (app.remotes.has(alias) || local.has(alias)) continue;
-          found.set(alias, parts[index]!);
+          found.set(alias, nameOf(parts[index]!)!);
           const target = ts.resolveModuleName(specifier, file, config.options, sys).resolvedModule;
           // 내려받은 remote 타입(@mf-types)은 .d.ts로 해석된다.
           const isLocal = target ? target.isExternalLibraryImport || !/\.d\.[cm]?ts$/.test(target.resolvedFileName) : findPackage(alias, app, sys);

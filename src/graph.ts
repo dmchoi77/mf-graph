@@ -84,7 +84,8 @@ function labels(apps: readonly AppIndex[]): Map<string, string> {
 export function layout({ nodes, edges }: Graph): string[][] {
   const targets = new Map(nodes.map(({ id }) => [id, edges.filter((edge) => edge.from === id).map(({ to }) => to)]));
   const sources = new Map(nodes.map(({ id }) => [id, edges.filter((edge) => edge.to === id).map(({ from }) => from)]));
-  const column = new Map(nodes.map(({ id, exposes }) => [id, exposes.length ? 1 : 0]));
+  // expose가 있어도 아무도 쓰지 않고 remote를 쓰기만 하면 host로 본다.
+  const column = new Map(nodes.map(({ id, exposes }) => [id, sources.get(id)!.length || (exposes.length && !targets.get(id)!.length) ? 1 : 0]));
 
   // 방문을 마친 순서를 뒤집으면 쓰는 앱이 항상 먼저 온다. 순환을 만드는 연결은 무시한다.
   const order: string[] = [];

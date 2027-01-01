@@ -138,6 +138,31 @@ test('remote 이름이 들어간 로컬 경로와 실제 패키지는 remote로 
   assert.deepEqual(report.hosts.flatMap(({ usages }) => usages).filter(({ file }) => file.endsWith('remotes.ts')).length, 1);
 });
 
+test('remote 이름을 코드로 만들어도 host의 import와 잇는다', (t) => {
+  const remote = (name: string) => `const id = process.env.ID; const name = ${name};\nexport default { plugins: [federation({ name, exposes: ${exposes} })] };`;
+  const host = (remotes: string) => `export default { plugins: [federation({ name: 'shell', remotes: ${remotes} })] };`;
+  const root = workspace(t, {
+    'cart/vite.config.ts': remote("id ? `cart${id}` : 'cart'"),
+    'shell/vite.config.ts': host('Object.fromEntries(ids.map((id) => [`cart${id}`, url(id)]))'),
+    'shell/src/remotes.ts': `export const buttons = [() => import('cart01/Button'),\n() => import('cart02/Button')]; import './cart03/Button'; import 'cartoon-kit';`,
+    'shell/src/types.d.ts': `declare module 'cart01/Button' { const Button: any; export default Button; }`,
+    'shell/node_modules/cartoon-kit/index.d.ts': 'export {};',
+    'shell/node_modules/cartoon-kit/package.json': '{ "name": "cartoon-kit" }',
+    'shell/src/use.ts': `import Button from 'cart01/Button'; Button({ label: 'a' });`,
+  });
+  const edit = { 'cart/src/Button.tsx': button('text') };
+  const uses = (report: ReturnType<typeof broken>['report']) => report.hosts.flatMap(({ usages }) => usages).filter(({ file }) => file.endsWith('remotes.ts')).length;
+  const inferred = broken(root, edit);
+  assert.ok(inferred.places.includes('shell/src/use.ts:1'));
+  assert.equal(uses(inferred.report), 2);
+  // 목록을 직접 적은 host도 같은 remote로 잇는다.
+  const listed = broken(root, { ...edit, 'shell/vite.config.ts': host("{ cart01: { name: 'cart01', entry: 'x' } }") });
+  assert.ok(listed.places.includes('shell/src/use.ts:1'));
+  assert.equal(uses(listed.report), 1);
+  // 고정된 글자가 없는 이름은 아무 import에나 맞으므로 잇지 않는다.
+  assert.deepEqual(broken(root, { ...edit, 'cart/vite.config.ts': remote('`${id}`') }).places, []);
+});
+
 test('workspace 패키지는 빌드 결과물 대신 소스의 타입으로 검사한다', (t) => {
   const root = workspace(t, {
     'cart/webpack.config.js': `module.exports = { plugins: [new ModuleFederationPlugin({ name: 'cart', exposes: ${exposes} })] };`,

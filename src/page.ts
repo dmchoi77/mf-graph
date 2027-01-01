@@ -98,11 +98,12 @@ function renderSummary(broken: GraphEdge[]) {
   const cause = remotes.length === 1 ? nameOf(remotes[0]!) : text.remotes(remotes.length);
   const apps = new Set(broken.map(({ from }) => from)).size;
   const isChecked = graph.nodes.some(({ exposes, isExternal }) => exposes.length && !isExternal);
+  const isIncomplete = graph.nodes.some(({ unreadable }) => unreadable.length);
   const title = broken.length
     ? text.broken(cause, apps, sum(broken, ({ breakages }) => breakages.length))
-    : graph.nodes.length ? (busy ? text.checking : isChecked ? text.noBreakage : text.nothingToCheck) : busy ? text.findingConfig : text.noConfig;
+    : graph.nodes.length ? (busy ? text.checking : isIncomplete ? text.incomplete : isChecked ? text.noBreakage : text.nothingToCheck) : busy ? text.findingConfig : text.noConfig;
   document.title = broken.length ? title : 'Module Federation';
-  const status = element('span', `status ${busy ? 'busy' : broken.length ? 'broken' : isChecked && isConnected && !problems.length ? 'ok' : ''}`);
+  const status = element('span', `status ${busy ? 'busy' : broken.length ? 'broken' : isIncomplete ? 'incomplete' : isChecked && isConnected && !problems.length ? 'ok' : ''}`);
   // 검사 중에는 화면을 자주 다시 그리므로 회전이 처음으로 돌아가지 않게 한다.
   status.style.animationDelay = `-${performance.now() % 1000}ms`;
   const reset = element('button', 'reset', text.resetLayout);
@@ -117,7 +118,7 @@ function renderSummary(broken: GraphEdge[]) {
     element('h1', '', title),
     ...(graph.nodes.length
       ? [
-          element('span', 'dim', `${busy && broken.length ? text.stillChecking : ''}${text.comparedWith(base)}`),
+          element('span', 'dim', `${busy ? (broken.length ? text.stillChecking : '') : isIncomplete && !broken.length && graph.edges.length ? text.restIsFine : ''}${text.comparedWith(base)}`),
           ...(graph.nodes.some(({ id }) => offsets[id]) ? [reset] : []),
           element('div', 'legend dim', legend('', text.legendUsed), legend('unused', text.configOnly), legend('broken', text.legendBroken)),
         ]
@@ -127,14 +128,17 @@ function renderSummary(broken: GraphEdge[]) {
 }
 
 /** 노드에서 가장 눈에 띄어야 할 사실 하나 */
-function describe({ id, exposes, isExternal }: GraphNode): string {
+function describe({ id, exposes, isExternal, unreadable }: GraphNode): string {
   const { edges } = view!.graph;
   const incoming = edges.filter(({ to }) => to === id);
   const broken = sum(incoming, ({ breakages }) => breakages.length);
   if (broken) return text.brokenPlaces(broken);
   const changed = exposes.filter((expose) => expose.changed).length;
   if (changed) return text.typesChanged(changed);
-  if (!exposes.length && !isExternal) return text.remotes(edges.filter(({ from }) => from === id).length);
+  if (!exposes.length && !isExternal) {
+    const remotes = edges.filter(({ from }) => from === id).length;
+    return !remotes && unreadable.length ? text.unknownRemotes : text.remotes(remotes);
+  }
   const used = sum(incoming, ({ usages }) => usages?.length ?? 0);
   return used ? text.usedPlaces(used) : incoming.every(({ usages }) => usages) ? text.noUsage : text.finding;
 }
@@ -152,7 +156,7 @@ function renderGraph() {
   graphBox.classList.toggle('compact', nodeWidth < 190);
 
   positions.clear();
-  const hosts = new Set(edges.map(({ from }) => from));
+  const hosts = new Set([...edges.map(({ from }) => from), ...nodes.filter(({ exposes, isExternal }) => !exposes.length && !isExternal).map(({ id }) => id)]);
   const headings = columns.map((ids, index) => {
     const x = left + index * (nodeWidth + gap);
     ids.forEach((id) => {
@@ -353,10 +357,10 @@ function renderOverview(): Node[] {
   const most = impact[0]?.usages ?? 1;
   const check = (title: string, hint: string, rows: Node[]) => (rows.length ? [element('div', 'check', element('h4', '', title), ...(hint ? [element('p', 'dim', hint)] : []), ...rows)] : []);
   const checks = [
+    ...check(text.unreadable, text.unreadableHint, unreadable.map(({ id, unreadable: texts }) => appRow(id, text.items(texts.length)))),
     ...check(text.unusedExposes, '', unused.map(({ id, keys }) => appRow(id, keys.map((key) => key || nameOf(id)).join(', '), { isStacked: true }))),
     ...check(text.idleRemotes, text.idleRemotesHint, idle.map(({ from, to }) => appRow(from, '', { title: `${nameOf(from)} → ${nameOf(to)}` }))),
     ...check(text.externalRemotes, text.externalRemotesHint, external.map(({ id }) => appRow(id, ''))),
-    ...check(text.unreadable, text.unreadableHint, unreadable.map(({ id, unreadable: texts }) => appRow(id, text.items(texts.length)))),
   ];
   return [
     element('h2', '', text.overview),

@@ -24,6 +24,8 @@ test('서로를 remote로 써도 열을 정한다', () => {
 
 test('아무도 쓰지 않는 remote는 remote 열에 둔다', () => {
   assert.deepEqual(layout(graph(['shell', 'cart*', 'unused*'], [['shell', 'cart']])), [['shell'], ['cart', 'unused']]);
+  // 아무도 쓰지 않는 expose를 가진 host가 다른 host와 remote 사이에 끼지 않아야 한다.
+  assert.deepEqual(layout(graph(['next', 'host*', 'remote*'], [['next', 'remote'], ['host', 'remote']])), [['next', 'host'], ['remote']]);
   assert.deepEqual(layout(graph([], [])), []);
 });
 
