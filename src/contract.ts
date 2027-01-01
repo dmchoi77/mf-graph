@@ -226,7 +226,7 @@ export function readTsConfigs(app: FederationApp, sys: ts.System, customConditio
     const compilerOptions = { allowJs: true, jsx: 'react-jsx', module: 'esnext', moduleResolution: 'bundler', strict: false };
     configs = [ts.parseJsonConfigFileContent({ compilerOptions, exclude: ['node_modules', 'dist', 'build'] }, sys, app.dir, undefined, undefined, undefined, extensions)];
   }
-  if (!configs[0]!.fileNames.length) throw new Error(`${app.dir}에서 검사할 소스를 찾지 못했습니다.`);
+  if (!configs[0]!.fileNames.length) throw new Error(`No source files found in ${app.dir}`);
   for (const config of configs) {
     const { options } = config;
     config.fileNames = config.fileNames.map((file) => (COMPONENTS.some((extension) => file.endsWith(extension)) ? `${file}.ts` : file));

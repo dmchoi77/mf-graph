@@ -51,7 +51,7 @@ test('검사가 끝나기 전에도 설정만으로 연결을 만들고, 끝나�
 
   const report: Report = {
     remote: 'cart', dir: '/w/cart', exposes: [{ key: 'Button', source: '/w/cart/Button.tsx', changed: true }], warnings: [],
-    hosts: [{ name: 'shell', dir: '/w/shell', usages: [{ ...place, expose: 'Button' }], breakages: [{ ...place, message: '', summary: '' }] }],
+    hosts: [{ name: 'shell', dir: '/w/shell', usages: [{ ...place, expose: 'Button' }], breakages: [{ ...place, message: '', cause: { kind: 'other', name: '' } }] }],
   };
   assert.deepEqual(buildGraph(apps, new Map([['/w/cart', { ...report, hosts: [] }]])).edges[0]!.usages, []);
   const after = buildGraph(apps, new Map([['/w/cart', report]]));

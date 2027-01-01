@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { test } from 'node:test';
 import { Checker, checkRemote } from '../src/check.ts';
+import { page } from '../src/i18n.ts';
 
 const project = join(import.meta.dirname, '..');
 const shop = join(project, 'fixtures/shop');
@@ -111,7 +112,7 @@ test('remote import에 붙은 @ts-ignore가 불일치를 숨기지 못한다', (
 });
 
 test('깨진 원인을 한 줄로 요약한다', () => {
-  const reasons = (...edits: Edit[]) => [...new Set(check(...edits).hosts.flatMap((host) => host.breakages.map(({ summary }) => summary)))];
+  const reasons = (...edits: Edit[]) => [...new Set(check(...edits).hosts.flatMap((host) => host.breakages.map(({ cause }) => page.ko.cause(cause))))];
   assert.deepEqual(reasons(['cart/src/Button.tsx', 'label', 'text']), ['없어진 속성: label']);
   assert.deepEqual(reasons(['cart/src/Button.tsx', 'label: string;', 'label: string;\n  size: number;']), ['빠진 필수 속성: size']);
   assert.deepEqual(reasons(['cart/src/types.ts', 'price', 'amount']), ['없어진 속성: price']);

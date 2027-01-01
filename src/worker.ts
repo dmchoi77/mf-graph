@@ -18,10 +18,15 @@ export interface AppIndex {
   unreadable: string[];
   remotes: { alias: string; dir: string }[];
 }
+/** detail은 git이나 TypeScript가 남긴 문구라 번역하지 않는다. */
+export interface Problem {
+  kind: 'git' | 'check';
+  detail: string;
+}
 export type Response =
   | { type: 'apps'; apps: AppIndex[]; remotes: string[] }
   | { type: 'report'; report: Report }
-  | { type: 'state'; busy: boolean; problems: string[] };
+  | { type: 'state'; busy: boolean; problems: Problem[] };
 
 const [root, ref, settings] = process.argv.slice(2) as [string, string, string | undefined];
 const checker = new Checker(root, settings ? (JSON.parse(settings) as CheckerSettings) : {});
@@ -32,7 +37,7 @@ let apps: FederationApp[] = [];
 const pending = new Set<string>();
 /** 사용처를 한 번이라도 보낸 remote 폴더 */
 const shown = new Set<string>();
-const failures = new Map<string, string>();
+const failures = new Map<string, Problem>();
 let running = false;
 let baseOverlay: Overlay | undefined;
 
@@ -105,7 +110,7 @@ function check(dir: string, against: Overlay) {
     send({ type: 'report', report: checker.check(dir, against, { apps, skipUnchanged: true }) });
     failures.delete(dir);
   } catch (error) {
-    failures.set(dir, (error as Error).message);
+    failures.set(dir, { kind: 'check', detail: (error as Error).message });
   }
 }
 
@@ -116,7 +121,7 @@ function base(): Overlay {
     return overlay;
   } catch (error) {
     const reason = (error as { stderr?: string }).stderr?.trim() || (error as Error).message;
-    failures.set('git', `git 기준 시점(${ref})을 읽지 못해 변경을 비교할 수 없음: ${reason}`);
+    failures.set('git', { kind: 'git', detail: `${ref}: ${reason}` });
     return new Map();
   }
 }

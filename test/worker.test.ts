@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import type { Report } from '../src/check.ts';
-import type { Request, Response } from '../src/worker.ts';
+import type { Problem, Request, Response } from '../src/worker.ts';
 
 const project = join(import.meta.dirname, '..');
 
@@ -35,7 +35,7 @@ function start(t: TestContext, { git }: { git: boolean }) {
   });
   /** 요청을 보내고 검사가 끝날 때까지의 결과를 모은다. */
   const request = (message: Request) =>
-    new Promise<{ reports: Report[]; problems: string[] }>((resolve) => {
+    new Promise<{ reports: Report[]; problems: Problem[] }>((resolve) => {
       const reports: Report[] = [];
       const receive = (response: Response) => {
         if (response.type === 'report') reports.push(response.report);
@@ -67,7 +67,7 @@ test('git 저장소가 아니면 이유를 알리고 사용처는 보여준다',
   const { request } = start(t, { git: false });
   const { reports, problems } = await request({});
   assert.equal(reports[0]!.hosts.flatMap((host) => host.usages).length, 7);
-  assert.match(problems.join(), /git 기준 시점/);
+  assert.deepEqual(problems.map(({ kind }) => kind), ['git']);
 });
 
 test('커밋하지 않은 변경이 있으면 사용처를 먼저 보내고 깨진 곳은 뒤에 보낸다', async (t) => {

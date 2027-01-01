@@ -57,3 +57,10 @@ test('명령을 실행하면 그래프를 보내고, 저장과 커밋을 따라 
   git('commit', '-am', 'change');
   await until((state) => broken(state) === 0);
 });
+
+test('도움말은 시스템 언어로 나오고, 지원하지 않는 언어면 영어로 나온다', () => {
+  const help = (locale: string) => execFileSync(process.execPath, [join(project, 'dist/serve.js'), '--help'], { encoding: 'utf8', env: { ...process.env, LC_ALL: locale } });
+  assert.match(help('ko_KR.UTF-8'), /^사용법/);
+  assert.match(help('en_US.UTF-8'), /^Usage/);
+  assert.match(help('fr_FR.UTF-8'), /^Usage/);
+});

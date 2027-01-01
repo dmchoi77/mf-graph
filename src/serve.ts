@@ -8,38 +8,28 @@ import { dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import type { CheckerSettings, Report } from './check.ts';
 import { buildGraph } from './graph.ts';
+import { cli, pickLanguage } from './i18n.ts';
 import { watchSources } from './watch.ts';
 import type { ViewState } from './page.ts';
-import type { AppIndex, Request, Response } from './worker.ts';
+import type { AppIndex, Problem, Request, Response } from './worker.ts';
 
-const HELP = `사용법: mf-graph [폴더] [옵션]
-
-Module Federation의 host와 remote 연결, 지금 변경으로 깨지는 곳을 브라우저에 보여준다.
-폴더를 생략하면 현재 git 저장소 전체를 본다.
-
-  --base <ref>         비교 기준 git ref (기본값 HEAD)
-  --editor <이름>      경로를 눌렀을 때 열 에디터: vscode, cursor, windsurf, zed 등
-  --port <번호>        포트 (기본값 4400, 쓰고 있으면 다른 포트)
-  --no-open            브라우저를 열지 않음
-  --alias <형식>       host가 remote를 import하는 형식을 직접 지정. 예: '@remote/{name}'
-  --condition <이름>   내부 패키지의 소스를 가리키는 exports 조건을 직접 지정`;
-
+const text = cli[pickLanguage([Intl.DateTimeFormat().resolvedOptions().locale])];
 const { positionals, values } = readArgs();
 if (values.help) {
-  console.log(HELP);
+  console.log(text.help);
   process.exit();
 }
 const folder = positionals[0] ?? git('rev-parse', '--show-toplevel') ?? '.';
-if (!existsSync(folder)) fail(`폴더를 찾지 못했습니다: ${folder}`);
+if (!existsSync(folder)) fail(text.noFolder(folder));
 const root = realpathSync(folder);
 const base = values.base;
 const editor = values.editor ?? (process.env.CURSOR_TRACE_ID ? 'cursor' : 'vscode');
-if (!/^[a-z][a-z0-9+.-]*$/.test(editor)) fail(`에디터 이름이 올바르지 않습니다: ${editor}`);
+if (!/^[a-z][a-z0-9+.-]*$/.test(editor)) fail(text.badEditor(editor));
 
 let apps: AppIndex[] = [];
 const reports = new Map<string, Report>();
 let busy = true;
-let problems: string[] = [];
+let problems: Problem[] = [];
 const clients = new Set<ServerResponse>();
 
 const settings: CheckerSettings = { remoteAlias: values.alias, customConditions: values.condition };
@@ -57,7 +47,7 @@ worker.on('message', (message: Response) => {
   }
   for (const client of clients) send(client);
 });
-worker.on('exit', (code) => fail(`검사 프로세스가 종료되었습니다(${code}).`));
+worker.on('exit', (code) => fail(text.workerExited(code)));
 const request = (message: Request) => worker.send(message);
 request({});
 watchSources(root, (files, structural) => request({ files, structural }));
@@ -71,7 +61,7 @@ function send(client: ServerResponse) {
 }
 
 const PAGE = `<!DOCTYPE html>
-<html lang="ko">
+<html>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width">
@@ -79,7 +69,7 @@ const PAGE = `<!DOCTYPE html>
   <link rel="stylesheet" href="/page.css">
 </head>
 <body>
-  <div id="summary" role="status"></div>
+  <header><div id="summary" role="status"></div><div id="settings"></div></header>
   <div id="scroll"><div id="graph"></div></div>
   <section id="detail"></section>
   <script src="/page.js"></script>
@@ -111,7 +101,7 @@ server.on('error', (error: NodeJS.ErrnoException) => {
 });
 server.on('listening', () => {
   const url = `http://localhost:${(server.address() as AddressInfo).port}`;
-  console.log(`${url}\n${root} (비교 기준 ${base})\n끝내려면 Ctrl+C`);
+  console.log(text.started(url, root, base));
   if (!values['no-open']) openBrowser(url);
 });
 server.listen(Number(values.port ?? 4400), '127.0.0.1');
@@ -144,7 +134,7 @@ function readArgs() {
       },
     });
   } catch (error) {
-    return fail(`${(error as Error).message}\n\n${HELP}`);
+    return fail(`${(error as Error).message}\n\n${text.help}`);
   }
 }
 

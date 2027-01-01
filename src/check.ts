@@ -20,10 +20,14 @@ export interface Usage extends Location {
    */
   checked?: boolean;
 }
+/** 깨진 원인. other의 name은 TypeScript 문구 그대로다. */
+export interface Cause {
+  kind: 'property' | 'required' | 'export' | 'expose' | 'other';
+  name: string;
+}
 export interface Breakage extends Location {
   message: string;
-  /** 원인을 한 줄로 줄인 것 */
-  summary: string;
+  cause: Cause;
 }
 export interface HostReport {
   name: string;
@@ -245,7 +249,7 @@ export class Checker {
 
       const { contract, baseContract, changed, removed } = contracts;
       for (const { expose, checked: _, ...location } of usages) {
-        if (removed.has(expose)) report.breakages.push({ ...location, message: `${remote.name}이(가) 더 이상 '${expose}'을(를) expose하지 않습니다.`, summary: `없어진 expose: ${expose || remote.name}` });
+        if (removed.has(expose)) report.breakages.push({ ...location, message: `${remote.name}이(가) 더 이상 '${expose}'을(를) expose하지 않습니다.`, cause: { kind: 'expose', name: expose || remote.name } });
       }
       const states = getOrCreate(this.#hostStates, remote.dir, () => new Map<string, HostState>());
       const stateKey = JSON.stringify([app.dir, scan.config.options, aliases]);
@@ -287,7 +291,7 @@ export class Checker {
             report.breakages.push({
               ...locate(source, error.start),
               message: ts.flattenDiagnosticMessageText(error.messageText, '\n'),
-              summary: summarize(error),
+              cause: causeOf(error),
             });
           }
 
@@ -489,20 +493,20 @@ function typeErrors(diagnostics: readonly ts.Diagnostic[], aliases: string[]): t
 }
 
 /** 여러 단계로 된 오류에서 알아보기 쉬운 원인을 찾는다. 없으면 가장 구체적인 TypeScript 문구를 쓴다. */
-function summarize({ messageText, code }: ts.Diagnostic): string {
+function causeOf({ messageText, code }: ts.Diagnostic): Cause {
   const flatten = (chain: ts.DiagnosticMessageChain): ts.DiagnosticMessageChain[] => [chain, ...(chain.next ?? []).flatMap(flatten)];
   const chains = typeof messageText === 'string' ? [{ messageText, code }] : flatten(messageText);
   for (const { messageText: text, code } of chains) {
     const quoted = /'([^']+)'/.exec(text)?.[1];
-    if ([2339, 2551].includes(code)) return `없어진 속성: ${quoted}`;
-    if ([2353, 2561].includes(code)) return `없어진 속성: ${/'([^']+)' does not exist/.exec(text)?.[1]}`;
-    if (code === 2741) return `빠진 필수 속성: ${quoted}`;
-    if ([2739, 2740].includes(code)) return `빠진 필수 속성: ${text.slice(text.lastIndexOf(': ') + 2)}`;
-    if ([2305, 2614, 2724].includes(code)) return `없어진 export: ${/exported member (?:named )?'([^']+)'/.exec(text)?.[1]}`;
+    if ([2339, 2551].includes(code)) return { kind: 'property', name: `${quoted}` };
+    if ([2353, 2561].includes(code)) return { kind: 'property', name: `${/'([^']+)' does not exist/.exec(text)?.[1]}` };
+    if (code === 2741) return { kind: 'required', name: `${quoted}` };
+    if ([2739, 2740].includes(code)) return { kind: 'required', name: text.slice(text.lastIndexOf(': ') + 2) };
+    if ([2305, 2614, 2724].includes(code)) return { kind: 'export', name: `${/exported member (?:named )?'([^']+)'/.exec(text)?.[1]}` };
   }
   let last = messageText;
   while (typeof last !== 'string') last = last.next?.[0] ?? last.messageText;
-  return last;
+  return { kind: 'other', name: last };
 }
 
 /** types를 주면 각 사용처가 실제로 타입 검사되는지도 판단한다. */

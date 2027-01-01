@@ -14,6 +14,7 @@ mf-graph --editor cursor       # 경로를 누르면 Cursor에서 열기
 - 앱을 누르면 고쳤을 때 영향받는 앱과 expose별 사용처가 나온다.
 - 빨간색은 깨진 곳, 노란색은 바뀌었지만 깨진 곳이 없는 remote다. 선은 사용처가 많을수록 굵고, 점선은 설정에만 있는 연결이다.
 - 켜 둔 동안 파일을 저장하거나 커밋하면 화면이 갱신된다.
+- 테마(시스템, 라이트, 다크)와 언어(한국어, English)는 오른쪽 위에서 바꾼다.
 - 이 컴퓨터에서만 접속할 수 있다.
 
 Webpack, Rspack, Rsbuild, Vite, Next.js, Modern.js, Astro 설정을 실행하지 않고 읽는다. 대상 앱의 빌드나 dev server는 필요 없다. 모든 옵션은 `mf-graph --help`로 확인한다.

@@ -1,13 +1,15 @@
 import type { Location } from './check.ts';
 import { layout, overview, rowsOf, type Graph, type GraphEdge, type GraphNode } from './graph.ts';
+import { LANGUAGES, page, pickLanguage, type Language } from './i18n.ts';
 import { ICONS } from './icons.ts';
+import type { Problem } from './worker.ts';
 
 /** 로컬 서버가 보내는 화면 내용. 경로는 이 컴퓨터의 실제 경로다. */
 export interface ViewState {
   graph: Graph;
   base: string;
   busy: boolean;
-  problems: string[];
+  problems: Problem[];
   /** 코드를 열 때 쓰는 URL scheme */
   editor: string;
 }
@@ -22,8 +24,11 @@ const MAX_GAP = 320;
 /** 이만큼 움직여야 누르기가 아니라 끌기로 본다. */
 const DRAG_START = 4;
 
-const [summary, graphBox, detail] = ['summary', 'graph', 'detail'].map((id) => document.getElementById(id)!) as [HTMLElement, HTMLElement, HTMLElement];
+const [summary, settings, graphBox, detail] = ['summary', 'settings', 'graph', 'detail'].map((id) => document.getElementById(id)!) as [HTMLElement, HTMLElement, HTMLElement, HTMLElement];
 let view: ViewState | undefined;
+let isConnected = true;
+let language: Language = pickLanguage([localStorage.getItem('language') ?? '', ...navigator.languages]);
+let text = page[language];
 let selected = sessionStorage.getItem('selected') ?? undefined;
 let hovered: string | undefined;
 let isDragging = false;
@@ -90,34 +95,34 @@ function render() {
 function renderSummary(broken: GraphEdge[]) {
   const { graph, base, busy, problems } = view!;
   const remotes = [...new Set(broken.map(({ to }) => to))];
-  const cause = remotes.length === 1 ? nameOf(remotes[0]!) : `remote ${remotes.length}개`;
+  const cause = remotes.length === 1 ? nameOf(remotes[0]!) : text.remotes(remotes.length);
   const apps = new Set(broken.map(({ from }) => from)).size;
   const isChecked = graph.nodes.some(({ exposes, isExternal }) => exposes.length && !isExternal);
   const title = broken.length
-    ? `${cause} 변경으로 ${apps}개 앱, ${sum(broken, ({ breakages }) => breakages.length)}곳이 깨집니다`
-    : graph.nodes.length ? (busy ? '검사하는 중입니다' : isChecked ? '깨진 곳이 없습니다' : '이 저장소에는 검사할 remote가 없습니다') : busy ? 'Module Federation 설정을 찾는 중입니다' : 'Module Federation 설정을 찾지 못했습니다';
+    ? text.broken(cause, apps, sum(broken, ({ breakages }) => breakages.length))
+    : graph.nodes.length ? (busy ? text.checking : isChecked ? text.noBreakage : text.nothingToCheck) : busy ? text.findingConfig : text.noConfig;
   document.title = broken.length ? title : 'Module Federation';
-  const status = element('span', `status ${busy ? 'busy' : broken.length ? 'broken' : isChecked && !problems.length ? 'ok' : ''}`);
+  const status = element('span', `status ${busy ? 'busy' : broken.length ? 'broken' : isChecked && isConnected && !problems.length ? 'ok' : ''}`);
   // 검사 중에는 화면을 자주 다시 그리므로 회전이 처음으로 돌아가지 않게 한다.
   status.style.animationDelay = `-${performance.now() % 1000}ms`;
-  const reset = element('button', 'reset', '배치 초기화');
+  const reset = element('button', 'reset', text.resetLayout);
   reset.onclick = () => {
     for (const { id } of graph.nodes) delete offsets[id];
     localStorage.setItem('offsets', JSON.stringify(offsets));
     render();
   };
-  const legend = (className: string, text: string) => element('span', '', element('i', className), text);
+  const legend = (className: string, label: string) => element('span', '', element('i', className), label);
   summary.replaceChildren(
     status,
     element('h1', '', title),
     ...(graph.nodes.length
       ? [
-          element('span', 'dim', `${busy && broken.length ? '검사하는 중, ' : ''}비교 기준 ${base}`),
+          element('span', 'dim', `${busy && broken.length ? text.stillChecking : ''}${text.comparedWith(base)}`),
           ...(graph.nodes.some(({ id }) => offsets[id]) ? [reset] : []),
-          element('div', 'legend dim', legend('', '사용 (굵을수록 많음)'), legend('unused', '설정만 있음'), legend('broken', '깨짐')),
+          element('div', 'legend dim', legend('', text.legendUsed), legend('unused', text.configOnly), legend('broken', text.legendBroken)),
         ]
       : []),
-    ...problems.map((problem) => element('p', 'problem', problem)),
+    ...[...problems.map(text.problem), ...(isConnected ? [] : [text.disconnected])].map((problem) => element('p', 'problem', problem)),
   );
 }
 
@@ -126,12 +131,12 @@ function describe({ id, exposes, isExternal }: GraphNode): string {
   const { edges } = view!.graph;
   const incoming = edges.filter(({ to }) => to === id);
   const broken = sum(incoming, ({ breakages }) => breakages.length);
-  if (broken) return `${broken}곳 깨짐`;
+  if (broken) return text.brokenPlaces(broken);
   const changed = exposes.filter((expose) => expose.changed).length;
-  if (changed) return `타입 ${changed}개 바뀜`;
-  if (!exposes.length && !isExternal) return `remote ${edges.filter(({ from }) => from === id).length}개`;
+  if (changed) return text.typesChanged(changed);
+  if (!exposes.length && !isExternal) return text.remotes(edges.filter(({ from }) => from === id).length);
   const used = sum(incoming, ({ usages }) => usages?.length ?? 0);
-  return used ? `${used}곳 사용` : incoming.every(({ usages }) => usages) ? '찾은 사용처 없음' : '찾는 중';
+  return used ? text.usedPlaces(used) : incoming.every(({ usages }) => usages) ? text.noUsage : text.finding;
 }
 
 function renderGraph() {
@@ -155,8 +160,8 @@ function renderGraph() {
       positions.set(id, inside({ x: x + offset.x, y: TOP + rows.get(id)! * ROW + offset.y }));
     });
     const role = index === 0 && ids.some((id) => hosts.has(id)) ? 'host' : 'remote';
-    const heading = element('div', `heading ${role}`, index <= 1 ? role : 'remote가 쓰는 remote');
-    if (index <= 1) heading.append(element('span', '', role === 'host' ? '가져다 쓰는 앱' : '내보내는 앱'));
+    const heading = element('div', `heading ${role}`, index <= 1 ? role : text.nestedRemote);
+    if (index <= 1) heading.append(element('span', '', role === 'host' ? text.hostHint : text.remoteHint));
     heading.style.left = `${x}px`;
     return heading;
   });
@@ -169,12 +174,12 @@ function renderGraph() {
     const button = element(
       'button', ['node', isExternal && 'external', count ? 'broken' : exposes.some(({ changed }) => changed) && 'changed', id === selected ? 'selected' : selected && !near.has(id) && 'faded'].filter(Boolean).join(' '),
       appIcon(node, 'tile'),
-      element('span', 'body', element('span', 'name', name), element('span', 'facts', element('span', 'stack', ...(isExternal ? ['외부'] : tools)), element('span', 'meta', describe(node)))),
+      element('span', 'body', element('span', 'name', name), element('span', 'facts', element('span', 'stack', ...(isExternal ? [text.external] : tools)), element('span', 'meta', describe(node)))),
     );
     const { x, y } = positions.get(id)!;
     Object.assign(button.style, { left: `${x}px`, top: `${y}px`, width: `${nodeWidth}px` });
     button.dataset.id = id;
-    button.title = `${name}${count ? `: ${count}곳 깨짐` : ''}\n${stack.length ? `${stack.join(' · ')}\n` : ''}${isExternal ? '이 저장소에서 찾지 못한 remote' : id}`;
+    button.title = `${name}${count ? `: ${text.brokenPlaces(count)}` : ''}\n${stack.length ? `${stack.join(' · ')}\n` : ''}${isExternal ? text.notInRepo : id}`;
     button.setAttribute('aria-pressed', String(id === selected));
     button.onclick = () => !isDragging && select(id === selected ? undefined : id);
     button.onpointerdown = (event) => startDrag(event, button, id);
@@ -280,8 +285,8 @@ function renderEdges(lines: SVGSVGElement, badges: HTMLElement) {
   badges.replaceChildren(...marks);
 }
 
-function openLink(location: Location, className: string, text: string) {
-  const link = element('a', className, text);
+function openLink(location: Location, className: string, label: string) {
+  const link = element('a', className, label);
   link.title = `${location.file}:${location.line}`;
   link.setAttribute('aria-label', `${location.file.split(/[\\/]/).pop()}:${location.line}`);
   const path = location.file.replaceAll('\\', '/').replace(/^\//, '').split('/').map(encodeURIComponent).join('/');
@@ -300,18 +305,18 @@ function files(places: { app: string; location: Location; note?: string }[]) {
     return element(
       'div', 'file',
       element('div', 'title', openLink(location, 'place', name), ...(note ? [element('span', 'note', note)] : [])),
-      element('div', 'lines', ...[...lines.values()].map((place) => openLink(place, 'line', `${place.line}행`))),
+      element('div', 'lines', ...[...lines.values()].map((place) => openLink(place, 'line', text.line(place.line)))),
       element('div', 'folder dim', ...path.flatMap((part, index) => (index ? ['/', element('wbr'), part] : [part]))),
     );
   });
 }
 
 function reasons(edges: readonly GraphEdge[]) {
-  const breakages = edges.flatMap((edge) => edge.breakages.map((breakage) => ({ app: edge.from, location: breakage, reason: breakage.summary })));
+  const breakages = edges.flatMap((edge) => edge.breakages.map((breakage) => ({ app: edge.from, location: breakage, reason: text.cause(breakage.cause) })));
   return [...groupBy(breakages, ({ reason }) => reason)].map(([reason, places]) => element('div', 'reason', element('h4', '', reason), ...files(places)));
 }
 
-const dim = (text: string) => element('span', 'dim', text);
+const dim = (label: string) => element('span', 'dim', label);
 const section = (title: string, tags: Node[], ...children: Node[]) => element('section', '', element('h3', '', title, ...tags), ...children);
 
 /** 접고 편 상태. 저장할 때마다 다시 그려도 그대로 둔다. */
@@ -348,24 +353,24 @@ function renderOverview(): Node[] {
   const most = impact[0]?.usages ?? 1;
   const check = (title: string, hint: string, rows: Node[]) => (rows.length ? [element('div', 'check', element('h4', '', title), ...(hint ? [element('p', 'dim', hint)] : []), ...rows)] : []);
   const checks = [
-    ...check('사용처를 찾지 못한 expose', '', unused.map(({ id, keys }) => appRow(id, keys.map((key) => key || nameOf(id)).join(', '), { isStacked: true }))),
-    ...check('설정에만 있는 연결', '코드에서 쓰는 곳을 찾지 못했습니다.', idle.map(({ from, to }) => appRow(from, '', { title: `${nameOf(from)} → ${nameOf(to)}` }))),
-    ...check('저장소에 없는 remote', '소스가 없어 깨짐을 검사하지 않습니다.', external.map(({ id }) => appRow(id, ''))),
-    ...check('읽지 못한 설정', '연결이 빠졌을 수 있습니다.', unreadable.map(({ id, unreadable: texts }) => appRow(id, `${texts.length}개`))),
+    ...check(text.unusedExposes, '', unused.map(({ id, keys }) => appRow(id, keys.map((key) => key || nameOf(id)).join(', '), { isStacked: true }))),
+    ...check(text.idleRemotes, text.idleRemotesHint, idle.map(({ from, to }) => appRow(from, '', { title: `${nameOf(from)} → ${nameOf(to)}` }))),
+    ...check(text.externalRemotes, text.externalRemotesHint, external.map(({ id }) => appRow(id, ''))),
+    ...check(text.unreadable, text.unreadableHint, unreadable.map(({ id, unreadable: texts }) => appRow(id, text.items(texts.length)))),
   ];
   return [
-    element('h2', '', '요약'),
-    ...broken.map(([to, edges]) => element('section', 'broken', appRow(to, `${sum(edges, ({ breakages }) => breakages.length)}곳 깨짐`), ...reasons(edges))),
+    element('h2', '', text.overview),
+    ...broken.map(([to, edges]) => element('section', 'broken', appRow(to, text.brokenPlaces(sum(edges, ({ breakages }) => breakages.length))), ...reasons(edges))),
     ...(graph.nodes.some(({ exposes, isExternal }) => exposes.length && !isExternal) ? [section(
-      '내가 바꾼 공개 타입', changed.length ? [element('span', 'note changed', `${changed.length}개`)] : [],
+      text.changedTypes, changed.length ? [element('span', 'note changed', text.items(changed.length))] : [],
       ...(changed.length
-        ? changed.map(({ id, key, hosts, usages }) => appRow(id, hosts.length ? `${hosts.map(nameOf).join(', ')}에서 ${usages}곳 사용` : '찾은 사용처 없음', { title: `${nameOf(id)} / ${key || nameOf(id)}`, isStacked: true }))
-        : [element('p', 'dim', busy ? '검사하는 중입니다.' : `${view!.base}와 비교해 바뀐 것이 없습니다.`)]),
+        ? changed.map(({ id, key, hosts, usages }) => appRow(id, hosts.length ? text.usedIn(hosts.map(nameOf).join(', '), usages) : text.noUsage, { title: `${nameOf(id)} / ${key || nameOf(id)}`, isStacked: true }))
+        : [element('p', 'dim', busy ? text.checking : text.nothingChanged(view!.base))]),
     )] : []),
     ...(impact.length
-      ? [section('고칠 때 영향이 큰 remote', [dim('사용처가 많은 순서')], ...impact.slice(0, 5).map(({ id, hosts, usages }) => appRow(id, `앱 ${hosts}개, ${usages}곳`, { share: usages / most })))]
+      ? [section(text.impact, [dim(text.impactOrder)], ...impact.slice(0, 5).map(({ id, hosts, usages }) => appRow(id, text.appsAndPlaces(hosts, usages), { share: usages / most })))]
       : []),
-    ...(checks.length ? [section('살펴볼 것', [], ...checks)] : []),
+    ...(checks.length ? [section(text.checks, [], ...checks)] : []),
   ];
 }
 
@@ -373,7 +378,7 @@ function renderDetail(node: GraphNode): Node[] {
   const { edges } = view!.graph;
   const incoming = edges.filter(({ to }) => to === node.id);
   const outgoing = edges.filter(({ from }) => from === node.id);
-  const back = element('button', 'back', '← 요약');
+  const back = element('button', 'back', text.back);
   back.onclick = () => select(undefined);
   const roles = [...(node.exposes.length || node.isExternal ? ['remote'] : []), ...(outgoing.length ? ['host'] : [])];
   const broken = reasons([...incoming, ...outgoing]);
@@ -381,11 +386,11 @@ function renderDetail(node: GraphNode): Node[] {
     back,
     element('h2', '', appIcon(node, 'tile'), node.name),
     element('div', 'tags', ...roles.map((role) => element('span', `note ${role}`, role)), ...node.stack.map((label) => element('span', 'note', icon(label), label))),
-    ...(node.isExternal ? [element('p', 'dim', '이 저장소에서 찾지 못한 remote입니다. 사용처만 보여주고 깨짐은 검사하지 않습니다.')] : []),
+    ...(node.isExternal ? [element('p', 'dim', text.externalDetail)] : []),
     ...(broken.length ? [element('section', 'broken', ...broken)] : []),
   ];
   if (node.unreadable.length) {
-    nodes.push(section('읽지 못한 설정', [dim('코드로 계산해 그래프에서 빠졌을 수 있음')], ...node.unreadable.map((text) => element('pre', '', text))));
+    nodes.push(section(text.unreadable, [dim(text.unreadableDetail)], ...node.unreadable.map((code) => element('pre', '', code))));
   }
 
   if (incoming.length) {
@@ -393,26 +398,70 @@ function renderDetail(node: GraphNode): Node[] {
     const rows = incoming
       .toSorted((a, b) => (b.usages?.length ?? 0) - (a.usages?.length ?? 0))
       .map(({ from, usages, breakages }) =>
-        appRow(from, breakages.length ? `${usages?.length ?? 0}곳 사용, ${breakages.length}곳 깨짐` : !usages ? '사용처를 찾는 중' : usages.length ? `${usages.length}곳` : '설정만 있음', { share: (usages?.length ?? 0) / most, isBroken: breakages.length > 0 }));
-    nodes.push(section('고치면 영향받는 앱', [element('span', 'note', `${incoming.filter(({ usages }) => usages?.length).length}개`)], ...rows));
+        appRow(from, breakages.length ? text.usedAndBroken(usages?.length ?? 0, breakages.length) : !usages ? text.finding : usages.length ? text.places(usages.length) : text.configOnly, { share: (usages?.length ?? 0) / most, isBroken: breakages.length > 0 }));
+    nodes.push(section(text.affectedApps, [element('span', 'note', text.items(incoming.filter(({ usages }) => usages?.length).length))], ...rows));
   }
   const isKnown = incoming.every((edge) => edge.usages);
-  const usages = incoming.flatMap((edge) => (edge.usages ?? []).map((usage) => ({ app: edge.from, location: usage, expose: usage.expose, note: usage.checked === false ? '타입 검사 불가' : '' })));
+  const usages = incoming.flatMap((edge) => (edge.usages ?? []).map((usage) => ({ app: edge.from, location: usage, expose: usage.expose, note: usage.checked === false ? text.notTyped : '' })));
   // 항목이 많으면 접어서 목록부터 훑어보게 한다.
   const shown = node.exposes.filter(({ key, changed }) => changed || usages.some(({ expose }) => expose === key));
   const isOpen = shown.length + outgoing.length <= 3;
   const exposes = shown.map(({ key, changed }) => {
     const used = usages.filter(({ expose }) => expose === key);
-    return fold(key, [key || node.name, ...(changed ? [element('span', 'note changed', '공개 타입이 바뀜')] : [])], used.length ? `${used.length}곳` : '찾은 사용처 없음', isOpen, ...files(used));
+    return fold(key, [key || node.name, ...(changed ? [element('span', 'note changed', text.typeChanged)] : [])], used.length ? text.places(used.length) : text.noUsage, isOpen, ...files(used));
   });
-  if (exposes.length) nodes.push(section('expose별 사용처', [element('span', 'note', `${exposes.length}개`)], ...exposes));
+  if (exposes.length) nodes.push(section(text.usageByExpose, [element('span', 'note', text.items(exposes.length))], ...exposes));
   const unused = node.exposes.filter((expose) => !shown.includes(expose)).map(({ key }) => key || node.name);
-  if (unused.length) nodes.push(section(isKnown ? '사용처를 찾지 못한 expose' : '사용처를 찾는 중', [element('span', 'note', `${unused.length}개`)], element('p', 'names', unused.join(', '))));
+  if (unused.length) nodes.push(section(isKnown ? text.unusedExposes : text.findingUsages, [element('span', 'note', text.items(unused.length))], element('p', 'names', unused.join(', '))));
   const remotes = outgoing.map(({ from, to, usages: used }) =>
-    fold(to, [appIcon(nodeOf(to)), nameOf(to)], !used ? '찾는 중' : used.length ? `${used.length}곳` : '설정만 있음', isOpen, ...files((used ?? []).map((usage) => ({ app: from, location: usage, note: usage.expose })))));
-  if (remotes.length) nodes.push(section('사용하는 remote', [element('span', 'note', `${remotes.length}개`)], ...remotes));
+    fold(to, [appIcon(nodeOf(to)), nameOf(to)], !used ? text.finding : used.length ? text.places(used.length) : text.configOnly, isOpen, ...files((used ?? []).map((usage) => ({ app: from, location: usage, note: usage.expose })))));
+  if (remotes.length) nodes.push(section(text.usedRemotes, [element('span', 'note', text.items(remotes.length))], ...remotes));
   return nodes;
 }
+
+const THEMES = {
+  system: 'M3 5h18v11H3zM9 20h6M12 16v4',
+  light: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4',
+  dark: 'M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z',
+};
+type Theme = keyof typeof THEMES;
+
+function renderSettings() {
+  const theme = (localStorage.getItem('theme') ?? 'system') as Theme;
+  // 모든 색을 light-dark()로 정해 두어 이것만 바꾸면 된다. 비우면 시스템 설정을 따른다.
+  document.documentElement.style.colorScheme = theme === 'system' ? '' : theme;
+  document.documentElement.lang = language;
+  const focused = document.activeElement?.id;
+  const buttons = (Object.keys(THEMES) as Theme[]).map((name) => {
+    const button = element('button', '');
+    button.append(shape('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, shape('path', { d: THEMES[name] })));
+    button.id = `theme-${name}`;
+    button.title = text.themes[name];
+    button.setAttribute('aria-label', text.themes[name]);
+    button.setAttribute('aria-pressed', String(name === theme));
+    button.onclick = () => {
+      localStorage.setItem('theme', name);
+      renderSettings();
+    };
+    return button;
+  });
+  const themes = element('div', 'themes', ...buttons);
+  themes.role = 'group';
+  themes.ariaLabel = text.theme;
+  const languages = element('select', '', ...Object.entries(LANGUAGES).map(([code, name]) => new Option(name, code, false, code === language)));
+  languages.id = 'language';
+  languages.ariaLabel = text.language;
+  languages.onchange = () => {
+    language = languages.value as Language;
+    text = page[language];
+    localStorage.setItem('language', language);
+    renderSettings();
+    render();
+  };
+  settings.replaceChildren(themes, languages);
+  if (focused) document.getElementById(focused)?.focus();
+}
+renderSettings();
 
 function receive(state: ViewState) {
   view = state;
@@ -427,6 +476,12 @@ graphBox.onpointerover = ({ target }) => hover((target as Element).closest<HTMLE
 graphBox.onpointerleave = () => hover(undefined);
 new ResizeObserver(() => view && !isDragging && renderGraph()).observe(graphBox.parentElement!);
 const events = new EventSource('/events');
-events.onmessage = ({ data }) => receive(JSON.parse(data) as ViewState);
+events.onmessage = ({ data }) => {
+  isConnected = true;
+  receive(JSON.parse(data) as ViewState);
+};
 // 다시 실행하면 자동으로 이어진다.
-events.onerror = () => view && receive({ ...view, busy: false, problems: ['연결이 끊겨 화면이 갱신되지 않습니다. 명령을 다시 실행하세요.'] });
+events.onerror = () => {
+  isConnected = false;
+  if (view) receive({ ...view, busy: false, problems: [] });
+};
