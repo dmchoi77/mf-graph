@@ -121,7 +121,7 @@ function renderSummary(broken: GraphEdge[]) {
       ? [
           element('span', 'dim', `${busy ? (broken.length ? text.stillChecking : '') : isIncomplete && !broken.length && graph.edges.length ? text.restIsFine : ''}${text.comparedWith(base)}`),
           ...(graph.nodes.some(({ id }) => offsets[id]) ? [reset] : []),
-          element('div', 'legend dim', legend('', text.legendUsed), legend('unused', text.configOnly), legend('broken', text.legendBroken)),
+          element('div', 'legend dim', legend('', text.legendUsed), legend('broken', text.legendBroken)),
         ]
       : []),
     ...[...problems.map(text.problem), ...(isConnected ? [] : [text.disconnected])].map((problem) => element('p', 'problem', problem)),
@@ -278,7 +278,7 @@ function renderEdges(lines: SVGSVGElement, badges: HTMLElement) {
     const width = Math.min(4.5, 1.5 + 0.6 * Math.sqrt(Math.max(0, (edge.usages?.length ?? 1) - 1)));
     const line = shape('path', { d, 'stroke-width': related ? Math.max(2.5, width) : width, ...(isBroken ? {} : { stroke: `url(#edge-${index})` }) });
     return shape(
-      'g', { class: [isBroken && 'broken', edge.usages?.length === 0 && 'unused', related ? 'related' : active && 'faded'].filter(Boolean).join(' ') },
+      'g', { class: [isBroken && 'broken', related ? 'related' : active && 'faded'].filter(Boolean).join(' ') },
       shape('linearGradient', { id: `edge-${index}`, gradientUnits: 'userSpaceOnUse', x1, y1, x2, y2 }, shape('stop', { class: 'host' }), shape('stop', { class: 'remote', offset: 1 })),
       line,
       ...(related && edge.usages?.length ? [shape('path', { d, class: 'flow' })] : []),
