@@ -25,7 +25,15 @@ npx mf-graph
 
 브라우저가 열리고, 파일을 저장하거나 커밋할 때마다 화면이 갱신된다.
 
-프로젝트에 설치해 두려면 `npm install -D mf-graph`를 실행하고 스크립트를 추가한다. 그다음 `npm run graph`로 실행한다.
+프로젝트에 설치해 두려면 모노레포 루트에서 그 프로젝트가 쓰는 패키지 매니저로 설치한다.
+
+```sh
+npm install -D mf-graph
+pnpm add -Dw mf-graph
+yarn add -D mf-graph     # Yarn 1은 yarn add -DW mf-graph
+```
+
+루트 `package.json`에 스크립트를 추가하고 `npm run graph`, `pnpm graph`, `yarn graph` 중 하나로 실행한다.
 
 ```json
 {
