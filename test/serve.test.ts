@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { get } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -87,11 +87,22 @@ test('--check prints the result and ends with an exit code', { timeout: 60_000 }
   assert.equal(renamed.status, 1, renamed.stderr);
   assert.match(renamed.stdout, /shell → cart: 4 issues\n(.*\n)*  shell\/src\/remotes\.ts:3:\d+  Removed expose: Button/);
 
+  // A moved remote is compared with its old folder.
+  git('checkout', '.');
+  mkdirSync(join(root, 'apps'));
+  renameSync(join(root, 'cart'), join(root, 'apps/cart'));
+  assert.equal(check().status, 0);
+  const button = join(root, 'apps/cart/src/Button.tsx');
+  writeFileSync(button, readFileSync(button, 'utf8').replaceAll('label', 'text'));
+  const moved = check();
+  assert.equal(moved.status, 1, moved.stderr);
+  assert.match(moved.stdout, /admin\/src\/Cart\.tsx:3:\d+  Removed property: label\n(.*\n)*  shell\/src\/Header\.tsx:3:\d+  Removed property: label/);
+
   // Must not pass when the base cannot be read, as in a shallow clone.
   const noBase = check('--base', 'origin/none');
   assert.equal(noBase.status, 1);
   assert.match(noBase.stderr, /origin\/none/);
 
   // Nothing to check also means that the folder is wrong.
-  assert.equal(spawnSync(process.execPath, [join(project, 'dist/serve.js'), join(root, 'cart/src'), '--check']).status, 1);
+  assert.equal(spawnSync(process.execPath, [join(project, 'dist/serve.js'), join(root, 'apps/cart/src'), '--check']).status, 1);
 });

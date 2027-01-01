@@ -1,4 +1,5 @@
 import { statSync } from 'node:fs';
+import { dirname, relative, resolve } from 'node:path';
 import ts from 'typescript';
 
 /** File contents that override the disk. undefined means the file does not exist. */
@@ -30,6 +31,26 @@ function scriptOf(path: string, text: string): string {
     end = start + body!.length;
   }
   return script + blank(text.slice(end));
+}
+
+/** The overlay as if the folders had already been in their new place. Relative paths that lead out of a moved folder are adjusted. */
+export function moveFolders(overlay: Overlay, folders: ReadonlyMap<string, string>): Overlay {
+  const moved = (path: string) => {
+    const folder = [...folders].find(([from]) => path.startsWith(`${from}/`));
+    return folder ? folder[1] + path.slice(folder[0].length) : path;
+  };
+  const result = new Map(overlay);
+  for (const [file, text] of overlay) {
+    const to = moved(file);
+    if (to === file || text === undefined) continue;
+    result.set(to, text.replace(/(['"`])(\.\.?(?:\/[^'"`\n]*)?)\1/g, (all, quote: string, path: string) => {
+      const target = resolve(dirname(file), path);
+      const after = relative(dirname(to), moved(target));
+      if (after === relative(dirname(file), target)) return all;
+      return quote + (after.startsWith('.') ? after : `./${after}`) + quote;
+    }));
+  }
+  return result;
 }
 
 /** A ts.System that looks at the overlay before the disk. */

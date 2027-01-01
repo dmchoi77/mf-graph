@@ -5,7 +5,7 @@ import {
   resolveExpose, reuseProgram, sameContract, VIRTUAL_SUFFIX, type Contract, type LinkedApp, type ProgramSlot, type RemoteState, type SourceCache,
 } from './contract.ts';
 import { externalRemotes, findEntries, loadApps, remoteNamed, wasEntry, type FederationApp } from './federation.ts';
-import { overlaySystem, sourcePath, type FileSystem, type Overlay } from './files.ts';
+import { moveFolders, overlaySystem, sourcePath, type FileSystem, type Overlay } from './files.ts';
 
 export interface Location {
   file: string;
@@ -193,7 +193,7 @@ export class Checker {
 
   /** Finds host code that was fine with the remote at the base but breaks with the remote as it is now. remote is a name or a folder. */
   check(remoteId: string, base: Overlay, { current = new Map(), apps = this.apps(current, false, base), skipUnchanged = false }: CheckOptions = {}): Report {
-    const baseSys = overlaySystem(base);
+    let baseSys = overlaySystem(base);
     const sys = overlaySystem(current);
     const remote = apps.find((app) => app.dir === remoteId) ?? apps.find((app) => app.name === remoteId);
     if (!remote) throw new Error(`Remote '${remoteId}' was not found. Apps found: ${apps.map((app) => app.name).join(', ')}`);
@@ -236,6 +236,8 @@ export class Checker {
     const linked = nested.size > 1 ? this.#linkedApps(nested, sys) : [];
     const program = openRemote(remote, this.#configsOf(remote, sys), sys, state, state.current, this.#generation, linked);
     this.#sources.set(remote.dir, program.sources);
+    const moved = this.#movedFolders([...nested.keys()], apps, edited, baseSys, sys);
+    if (moved.size) baseSys = overlaySystem(moveFolders(base, moved));
     const baseApps = loadApps(this.root, [...new Set([...nested.keys()].flatMap((app) => app.entries))], baseSys);
     const atBase = (app: FederationApp) => baseApps.find((other) => other.name === app.name && other.dir === app.dir);
     const baseRemote = atBase(remote);
@@ -272,10 +274,27 @@ export class Checker {
     };
   }
 
+  /** All apps at the base, including those whose config has since been deleted */
+  #appsBefore(edited: readonly string[], baseSys: FileSystem): FederationApp[] {
+    return loadApps(this.root, [...new Set([...(this.#entries ?? []), ...edited.filter((file) => wasEntry(this.root, file))])], baseSys);
+  }
+
+  /** Folder at the base → folder now. A remote counts as moved only if it is the only one with its name, then and now, and its old config is gone. */
+  #movedFolders(remotes: readonly FederationApp[], apps: readonly FederationApp[], edited: readonly string[], baseSys: FileSystem, sys: FileSystem): Map<string, string> {
+    const moved = new Map<string, string>();
+    if (!edited.some((file) => wasEntry(this.root, file) && !sys.fileExists(file))) return moved;
+    const before = this.#appsBefore(edited, baseSys);
+    for (const { name, dir } of remotes) {
+      const [old, ...others] = before.filter((app) => app.isRemote && app.name === name);
+      const isUnique = !others.length && apps.filter((app) => app.isRemote && app.name === name).length === 1;
+      if (old && isUnique && old.dir !== dir && !old.entries.some((file) => sys.fileExists(file))) moved.set(old.dir, dir);
+    }
+    return moved;
+  }
+
   /** The exposes of a remote that was in the workspace at the base but was renamed or deleted since */
   #goneExposes(remote: FederationApp, apps: readonly FederationApp[], edited: readonly string[], baseSys: FileSystem, sys: FileSystem, warnings: string[]): Set<string> {
-    const entries = new Set([...(this.#entries ?? []), ...edited.filter((file) => wasEntry(this.root, file))]);
-    const before = remoteNamed(remote.name, loadApps(this.root, [...entries], baseSys));
+    const before = remoteNamed(remote.name, this.#appsBefore(edited, baseSys));
     if (!before) return new Set();
     // If its folder still has a config that cannot be read, the remote may still be there.
     const here = apps.filter((app) => app.dir === before.dir);
