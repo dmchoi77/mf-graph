@@ -125,4 +125,4 @@ CI에서는 패키지를 먼저 설치하고 `--base`에 필요한 커밋 기록
 
 [MIT](LICENSE)
 
-패키지에 TypeScript(Apache-2.0)가 포함되어 있다. 아이콘은 [Simple Icons](https://simpleicons.org)(CC0)를 쓴다.
+아이콘은 [Simple Icons](https://simpleicons.org)(CC0)를 쓴다.
