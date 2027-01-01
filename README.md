@@ -2,11 +2,11 @@
 
 English | [한국어](README.ko.md)
 
-A CLI that shows how your Module Federation hosts and remotes connect, and finds the compatibility issues your current changes cause.
+**See the Module Federation hosts and remotes in your monorepo as one graph,** and find the compatibility issues your current changes cause.
 
 ![Renaming a prop of ui's Button causes compatibility issues in cart, search and shell](docs/screenshot.png)
 
-When you change a type in a remote, the hosts often still pass their type checks and the problem only shows up at runtime. mf-graph checks the hosts and remotes in your repository together and tells you which app and which line no longer match, before you deploy.
+When you change a type in a remote, the hosts often still pass their type checks and the problem only shows up at runtime. In a monorepo, the source of both sides is right there, so mf-graph checks them together and tells you which app and which line no longer match, before you deploy.
 
 - **Connections:** which app uses which remote, and where
 - **Compatibility issues:** removed properties, missing required properties, removed exposes and exports
@@ -70,7 +70,7 @@ mf-graph --base origin/main    # compare with where you branched off main
 
 ### Requirements for compatibility checks
 
-- The host and the remote must be in the same git repository.
+- The host and the remote must be in the same git repository. No particular monorepo tool is needed. Remotes in other repositories are shown as `External`, with only their uses.
 - Your project's packages must be installed. Without them, issues can be missed.
 
 ### Known limitations

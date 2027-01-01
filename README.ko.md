@@ -2,11 +2,11 @@
 
 [English](README.md) | 한국어
 
-Module Federation의 host와 remote 연결을 그래프로 보여주고, 지금 변경으로 생긴 호환성 문제를 찾아 주는 CLI.
+**모노레포 안의 Module Federation host와 remote를 그래프 하나로 보여주고,** 지금 변경으로 생긴 호환성 문제를 찾아 주는 CLI.
 
 ![ui의 Button 속성을 바꿔 cart, search, shell에 호환성 문제가 생긴 화면](docs/screenshot.ko.png)
 
-remote의 타입을 바꿔도 host의 타입 검사는 통과하고, 문제는 실행 중에 드러나는 경우가 많다. mf-graph는 저장소 안의 host와 remote를 이어서 검사해, 배포하기 전에 어느 앱의 몇 번째 줄이 맞지 않는지 알려준다.
+remote의 타입을 바꿔도 host의 타입 검사는 통과하고, 문제는 실행 중에 드러나는 경우가 많다. 모노레포에는 양쪽 소스가 모두 있으므로, mf-graph는 둘을 이어서 검사해 배포하기 전에 어느 앱의 몇 번째 줄이 맞지 않는지 알려준다.
 
 - **연결:** 어떤 앱이 어떤 remote를 어디서 쓰는지
 - **호환성 문제:** 삭제된 속성, 누락된 필수 속성, 삭제된 expose와 export
@@ -70,7 +70,7 @@ mf-graph --base origin/main    # main과 갈라진 뒤의 변경을 비교
 
 ### 호환성을 확인하기 위한 조건
 
-- host와 remote가 같은 git 저장소에 있어야 한다.
+- host와 remote가 같은 git 저장소에 있어야 한다. 모노레포 도구는 무엇을 쓰든 상관없다. 다른 저장소의 remote는 `외부`로 표시하고 사용처만 보여준다.
 - 대상 프로젝트의 패키지가 설치되어 있어야 한다. 설치하지 않으면 문제를 놓칠 수 있다.
 
 ### 알려진 한계

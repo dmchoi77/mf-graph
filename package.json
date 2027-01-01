@@ -1,10 +1,11 @@
 {
   "name": "mf-graph",
   "version": "0.1.0",
-  "description": "See how your Module Federation hosts and remotes connect, and which host code your current changes make incompatible.",
+  "description": "See the Module Federation hosts and remotes in your monorepo as one graph, and which host code your current changes make incompatible.",
   "keywords": [
     "module-federation",
     "microfrontend",
+    "monorepo",
     "graph",
     "webpack",
     "rspack",
