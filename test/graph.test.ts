@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Report } from '../src/check.ts';
-import { buildGraph, layout, overview, type Graph } from '../src/graph.ts';
+import { buildGraph, layout, overview, rowsOf, type Graph } from '../src/graph.ts';
 
 /** '*'가 붙은 앱은 expose가 있다. */
 function graph(names: string[], links: [from: string, to: string][]): Graph {
@@ -25,6 +25,17 @@ test('서로를 remote로 써도 열을 정한다', () => {
 test('아무도 쓰지 않는 remote는 remote 열에 둔다', () => {
   assert.deepEqual(layout(graph(['shell', 'cart*', 'unused*'], [['shell', 'cart']])), [['shell'], ['cart', 'unused']]);
   assert.deepEqual(layout(graph([], [])), []);
+});
+
+test('이어진 앱끼리 모으고, host를 자기 remote의 가운데에 둔다', () => {
+  const links: [string, string][] = [['solo', 'x'], ['shell', 'a'], ['shell', 'b'], ['shell', 'c'], ['admin', 'b'], ['admin', 'c']];
+  const shop = graph(['solo', 'shell', 'admin', 'x*', 'a*', 'b*', 'c*', 'unused*'], links);
+  const columns = layout(shop);
+  assert.deepEqual(columns, [['shell', 'admin', 'solo'], ['a', 'b', 'c', 'x', 'unused']]);
+  const rows = rowsOf(columns, shop);
+  assert.deepEqual(columns[1]!.map((id) => rows.get(id)), [0, 1, 2, 3, 4]);
+  // shell은 1, admin은 1.5가 가운데라 겹치므로 함께 조금씩 비켜선다.
+  assert.deepEqual(columns[0]!.map((id) => rows.get(id)), [0.75, 1.75, 3]);
 });
 
 test('검사가 끝나기 전에도 설정만으로 연결을 만들고, 끝나면 결과를 붙인다', () => {

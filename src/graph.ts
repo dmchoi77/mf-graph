@@ -111,14 +111,50 @@ export function layout({ nodes, edges }: Graph): string[][] {
   const columns: string[][] = [];
   for (const { id } of nodes) (columns[column.get(id)!] ??= []).push(id);
   const filled = columns.filter((ids) => ids?.length);
-  // 연결된 앱끼리 가까이 두어 선이 덜 교차하게 한다.
-  for (let i = 1; i < filled.length; i++) {
-    const row = new Map(filled.slice(0, i).flatMap((ids) => ids.map((id, index) => [id, index / ids.length] as const)));
-    const center = (id: string) => {
-      const rows = sources.get(id)!.flatMap((from) => row.get(from) ?? []);
-      return rows.length ? rows.reduce((sum, value) => sum + value, 0) / rows.length : 1;
-    };
-    filled[i] = filled[i]!.toSorted((a, b) => center(a) - center(b));
+  // 서로 이어진 앱끼리 한 묶음으로 모은다. 큰 묶음이 위로 온다.
+  const group = new Map<string, string[]>();
+  for (const { id } of nodes) {
+    if (group.has(id)) continue;
+    const members = [id];
+    for (const member of members) {
+      group.set(member, members);
+      for (const next of [...targets.get(member)!, ...sources.get(member)!]) if (!members.includes(next)) members.push(next);
+    }
+  }
+  const groups = [...new Set(group.values())].sort((a, b) => b.length - a.length);
+  // 묶음 안에서는 이어진 앱의 평균 위치를 따라 여러 번 정렬해 선이 덜 교차하게 한다.
+  for (let pass = 0; pass < 4; pass++) {
+    for (const index of filled.length > 1 ? [...filled.keys(), ...[...filled.keys()].reverse()] : []) {
+      const row = new Map(filled.flatMap((ids, other) => (other === index ? [] : ids.map((id, at) => [id, at / ids.length] as const))));
+      const center = new Map(filled[index]!.map((id, at) => [id, mean([...sources.get(id)!, ...targets.get(id)!].flatMap((other) => row.get(other) ?? [])) ?? at / filled[index]!.length]));
+      filled[index] = filled[index]!.toSorted((a, b) => groups.indexOf(group.get(a)!) - groups.indexOf(group.get(b)!) || center.get(a)! - center.get(b)!);
+    }
   }
   return filled;
+}
+
+const mean = (values: number[]) => (values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : undefined);
+
+/** 가장 긴 열은 위에서부터 채우고, 나머지 앱은 순서를 지키면서 이어진 앱의 가운데에 가깝게 둔 세로 위치 */
+export function rowsOf(columns: readonly string[][], { edges }: Graph): Map<string, number> {
+  const count = Math.max(0, ...columns.map((ids) => ids.length));
+  const longest = columns.findIndex((ids) => ids.length === count);
+  const rows = new Map<string, number>();
+  const nearest = [...columns.keys()].sort((a, b) => Math.abs(a - longest) - Math.abs(b - longest));
+  for (const ids of nearest.map((index) => columns[index]!)) {
+    // 바라는 위치에서 순서를 뺀 값. 서로 겹치는 앱은 한 덩어리로 합쳐 평균에 둔다.
+    const blocks: { shift: number; size: number }[] = [];
+    for (const [index, id] of ids.entries()) {
+      const wanted = mean(edges.flatMap(({ from, to }) => (from === id ? rows.get(to) : to === id ? rows.get(from) : undefined) ?? []));
+      let block = { shift: ids.length === count ? 0 : wanted === undefined ? (blocks.at(-1)?.shift ?? 0) : wanted - index, size: 1 };
+      while (blocks.length && blocks.at(-1)!.shift >= block.shift) {
+        const last = blocks.pop()!;
+        block = { shift: (last.shift * last.size + block.shift * block.size) / (last.size + block.size), size: last.size + block.size };
+      }
+      blocks.push(block);
+    }
+    const shifts = blocks.flatMap(({ shift, size }) => Array<number>(size).fill(shift));
+    for (const [index, id] of ids.entries()) rows.set(id, index + Math.min(count - ids.length, Math.max(0, shifts[index]!)));
+  }
+  return rows;
 }

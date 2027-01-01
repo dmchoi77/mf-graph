@@ -1,5 +1,5 @@
 import type { Location } from './check.ts';
-import { layout, overview, type Graph, type GraphEdge, type GraphNode } from './graph.ts';
+import { layout, overview, rowsOf, type Graph, type GraphEdge, type GraphNode } from './graph.ts';
 import { ICONS } from './icons.ts';
 
 /** 로컬 서버가 보내는 화면 내용. 경로는 이 컴퓨터의 실제 경로다. */
@@ -15,8 +15,8 @@ export interface ViewState {
 const TOP = 28;
 /** #scroll의 좌우 padding */
 const PADDING = 24;
-const ROW = 72;
-const NODE_HEIGHT = 62;
+const ROW = 70;
+const NODE_HEIGHT = 58;
 const MIN_GAP = 96;
 const MAX_GAP = 320;
 /** 이만큼 움직여야 누르기가 아니라 끌기로 본다. */
@@ -121,18 +121,17 @@ function renderSummary(broken: GraphEdge[]) {
   );
 }
 
-/** 노드 이름 아래에 보여줄 한 줄 */
+/** 노드에서 가장 눈에 띄어야 할 사실 하나 */
 function describe({ id, exposes, isExternal }: GraphNode): string {
   const { edges } = view!.graph;
   const incoming = edges.filter(({ to }) => to === id);
   const broken = sum(incoming, ({ breakages }) => breakages.length);
   if (broken) return `${broken}곳 깨짐`;
   const changed = exposes.filter((expose) => expose.changed).length;
-  if (changed) return `공개 타입 ${changed}개 바뀜, 깨진 곳 없음`;
-  if (!exposes.length && !isExternal) return `remote ${edges.filter(({ from }) => from === id).length}개 사용`;
+  if (changed) return `타입 ${changed}개 바뀜`;
+  if (!exposes.length && !isExternal) return `remote ${edges.filter(({ from }) => from === id).length}개`;
   const used = sum(incoming, ({ usages }) => usages?.length ?? 0);
-  const usage = used ? `${used}곳에서 사용` : incoming.every(({ usages }) => usages) ? '찾은 사용처 없음' : '사용처 찾는 중';
-  return `${isExternal ? '외부' : `expose ${exposes.length}개`}, ${usage}`;
+  return used ? `${used}곳 사용` : incoming.every(({ usages }) => usages) ? '찾은 사용처 없음' : '찾는 중';
 }
 
 function renderGraph() {
@@ -141,19 +140,19 @@ function renderGraph() {
   const columns = layout(view!.graph);
   const gaps = Math.max(columns.length - 1, 1);
   const available = graphBox.parentElement!.clientWidth - 2 * PADDING;
-  nodeWidth = Math.max(110, Math.min(310, Math.floor((available - gaps * MIN_GAP) / Math.max(columns.length, 1))));
+  nodeWidth = Math.max(110, Math.min(330, Math.floor((available - gaps * MIN_GAP) / Math.max(columns.length, 1))));
   const gap = Math.max(MIN_GAP, Math.min(MAX_GAP, (available - columns.length * nodeWidth) / gaps));
   const left = Math.max(0, (available - columns.length * nodeWidth - (columns.length - 1) * gap) / 2);
-  const rows = Math.max(0, ...columns.map((ids) => ids.length));
+  const rows = rowsOf(columns, view!.graph);
   graphBox.classList.toggle('compact', nodeWidth < 190);
 
   positions.clear();
   const hosts = new Set(edges.map(({ from }) => from));
   const headings = columns.map((ids, index) => {
     const x = left + index * (nodeWidth + gap);
-    ids.forEach((id, row) => {
+    ids.forEach((id) => {
       const offset = offsets[id] ?? { x: 0, y: 0 };
-      positions.set(id, inside({ x: x + offset.x, y: TOP + ((rows - ids.length) * ROW) / 2 + row * ROW + offset.y }));
+      positions.set(id, inside({ x: x + offset.x, y: TOP + rows.get(id)! * ROW + offset.y }));
     });
     const role = index === 0 && ids.some((id) => hosts.has(id)) ? 'host' : 'remote';
     const heading = element('div', `heading ${role}`, index <= 1 ? role : 'remote가 쓰는 remote');
@@ -170,7 +169,7 @@ function renderGraph() {
     const button = element(
       'button', ['node', isExternal && 'external', count ? 'broken' : exposes.some(({ changed }) => changed) && 'changed', id === selected ? 'selected' : selected && !near.has(id) && 'faded'].filter(Boolean).join(' '),
       appIcon(node, 'tile'),
-      element('span', 'body', element('span', 'name', name), ...(stack.length ? [element('span', 'stack', ...tools)] : []), element('span', 'meta', describe(node))),
+      element('span', 'body', element('span', 'name', name), element('span', 'facts', element('span', 'stack', ...(isExternal ? ['외부'] : tools)), element('span', 'meta', describe(node)))),
     );
     const { x, y } = positions.get(id)!;
     Object.assign(button.style, { left: `${x}px`, top: `${y}px`, width: `${nodeWidth}px` });
@@ -265,16 +264,16 @@ function renderEdges(lines: SVGSVGElement, badges: HTMLElement) {
       badge.style.top = `${middleY}px`;
       marks.push(badge);
     }
-    // 1곳은 1.5px, 10곳은 4.5px
-    const width = Math.min(6, 1.5 + Math.sqrt(Math.max(0, (edge.usages?.length ?? 1) - 1)));
+    // 1곳은 1.5px, 10곳은 3.3px
+    const width = Math.min(4.5, 1.5 + 0.6 * Math.sqrt(Math.max(0, (edge.usages?.length ?? 1) - 1)));
     const line = shape('path', { d, 'stroke-width': related ? Math.max(2.5, width) : width, ...(isBroken ? {} : { stroke: `url(#edge-${index})` }) });
     return shape(
       'g', { class: [isBroken && 'broken', edge.usages?.length === 0 && 'unused', related ? 'related' : active && 'faded'].filter(Boolean).join(' ') },
       shape('linearGradient', { id: `edge-${index}`, gradientUnits: 'userSpaceOnUse', x1, y1, x2, y2 }, shape('stop', { class: 'host' }), shape('stop', { class: 'remote', offset: 1 })),
       line,
       ...(related && edge.usages?.length ? [shape('path', { d, class: 'flow' })] : []),
-      shape('circle', { class: 'host', cx: x1, cy: y1, r: 4.5 }),
-      shape('circle', { class: 'remote', cx: x2, cy: y2, r: 4.5 }),
+      shape('circle', { class: 'host', cx: x1, cy: y1, r: 4 }),
+      shape('circle', { class: 'remote', cx: x2, cy: y2, r: 4 }),
     );
   });
   lines.replaceChildren(...groups);
@@ -294,13 +293,14 @@ function openLink(location: Location, className: string, text: string) {
 function files(places: { app: string; location: Location; note?: string }[]) {
   return [...groupBy(places, ({ location, note }) => `${location.file}\0${note ?? ''}`).values()].map((group) => {
     const { app, location, note } = group[0]!;
-    const path = `${nameOf(app)}${location.file.slice(app.length)}`.split(/[\\/]/);
+    // 고른 앱의 파일이면 앱 이름을 되풀이하지 않는다.
+    const path = `${app === selected ? '' : nameOf(app)}${location.file.slice(app.length)}`.split(/[\\/]/).filter(Boolean);
     const name = path.pop()!;
     const lines = new Map(group.map((item) => [item.location.line, item.location]));
     return element(
       'div', 'file',
-      openLink(location, 'place', name), ...(note ? [element('span', 'note', note)] : []),
-      element('div', 'lines', ...[...lines.values()].map((place) => openLink(place, 'line', String(place.line)))),
+      element('div', 'title', openLink(location, 'place', name), ...(note ? [element('span', 'note', note)] : [])),
+      element('div', 'lines', ...[...lines.values()].map((place) => openLink(place, 'line', `${place.line}행`))),
       element('div', 'folder dim', ...path.flatMap((part, index) => (index ? ['/', element('wbr'), part] : [part]))),
     );
   });
@@ -314,9 +314,20 @@ function reasons(edges: readonly GraphEdge[]) {
 const dim = (text: string) => element('span', 'dim', text);
 const section = (title: string, tags: Node[], ...children: Node[]) => element('section', '', element('h3', '', title, ...tags), ...children);
 
+/** 접고 편 상태. 저장할 때마다 다시 그려도 그대로 둔다. */
+const opened = new Map<string, boolean>();
+/** 이름과 개수만 훑어보고, 펼치면 파일이 나오는 줄 */
+function fold(id: string, title: (Node | string)[], count: string, isOpen: boolean, ...children: Node[]) {
+  const box = element('details', '', element('summary', '', element('span', 'name', ...title), element('span', 'note-text', count)), ...children);
+  const key = `${selected}\0${id}`;
+  box.open = opened.get(key) ?? isOpen;
+  box.ontoggle = () => opened.set(key, box.open);
+  return box;
+}
+
 /** 누르면 앱을 고르는 줄. share를 주면 그 비율만큼 막대를 그린다. */
-function appRow(id: string, note: string, { title = nameOf(id), share, isBroken }: { title?: string; share?: number; isBroken?: boolean } = {}) {
-  const row = element('button', `row${isBroken ? ' broken' : ''}`, appIcon(nodeOf(id)), element('span', 'name', title), element('span', 'note-text', note));
+function appRow(id: string, note: string, { title = nameOf(id), share, isBroken, isStacked }: { title?: string; share?: number; isBroken?: boolean; isStacked?: boolean } = {}) {
+  const row = element('button', `row${isBroken ? ' broken' : ''}${isStacked ? ' stacked' : ''}`, appIcon(nodeOf(id)), element('span', 'name', title), element('span', 'note-text', note));
   if (share !== undefined) {
     const bar = element('span', 'bar');
     bar.style.width = `${share * 100}%`;
@@ -335,11 +346,12 @@ function renderOverview(): Node[] {
   const external = graph.nodes.filter(({ isExternal }) => isExternal);
   const unreadable = graph.nodes.filter((node) => node.unreadable.length);
   const most = impact[0]?.usages ?? 1;
+  const check = (title: string, hint: string, rows: Node[]) => (rows.length ? [element('div', 'check', element('h4', '', title), ...(hint ? [element('p', 'dim', hint)] : []), ...rows)] : []);
   const checks = [
-    ...unused.map(({ id, keys }) => appRow(id, `사용처를 찾지 못한 expose: ${keys.map((key) => key || nameOf(id)).join(', ')}`)),
-    ...idle.map(({ from, to }) => appRow(from, `${nameOf(to)}: 설정만 있고 찾은 사용처 없음`)),
-    ...external.map(({ id }) => appRow(id, '이 저장소에서 찾지 못해 깨짐을 검사하지 않음')),
-    ...unreadable.map(({ id, unreadable: texts }) => appRow(id, `읽지 못한 설정 ${texts.length}개, 연결이 빠졌을 수 있음`)),
+    ...check('사용처를 찾지 못한 expose', '', unused.map(({ id, keys }) => appRow(id, keys.map((key) => key || nameOf(id)).join(', '), { isStacked: true }))),
+    ...check('설정에만 있는 연결', '코드에서 쓰는 곳을 찾지 못했습니다.', idle.map(({ from, to }) => appRow(from, '', { title: `${nameOf(from)} → ${nameOf(to)}` }))),
+    ...check('저장소에 없는 remote', '소스가 없어 깨짐을 검사하지 않습니다.', external.map(({ id }) => appRow(id, ''))),
+    ...check('읽지 못한 설정', '연결이 빠졌을 수 있습니다.', unreadable.map(({ id, unreadable: texts }) => appRow(id, `${texts.length}개`))),
   ];
   return [
     element('h2', '', '요약'),
@@ -347,13 +359,13 @@ function renderOverview(): Node[] {
     ...(graph.nodes.some(({ exposes, isExternal }) => exposes.length && !isExternal) ? [section(
       '내가 바꾼 공개 타입', changed.length ? [element('span', 'note changed', `${changed.length}개`)] : [],
       ...(changed.length
-        ? changed.map(({ id, key, hosts, usages }) => appRow(id, hosts.length ? `${hosts.map(nameOf).join(', ')}에서 ${usages}곳 사용` : '찾은 사용처 없음', { title: `${nameOf(id)} / ${key || nameOf(id)}` }))
-        : [element('p', 'dim', busy ? '검사하는 중입니다.' : `${view!.base}와 비교해 바뀐 것이 없습니다. remote를 고쳐 저장하면 영향받는 앱이 여기에 나옵니다.`)]),
+        ? changed.map(({ id, key, hosts, usages }) => appRow(id, hosts.length ? `${hosts.map(nameOf).join(', ')}에서 ${usages}곳 사용` : '찾은 사용처 없음', { title: `${nameOf(id)} / ${key || nameOf(id)}`, isStacked: true }))
+        : [element('p', 'dim', busy ? '검사하는 중입니다.' : `${view!.base}와 비교해 바뀐 것이 없습니다.`)]),
     )] : []),
     ...(impact.length
       ? [section('고칠 때 영향이 큰 remote', [dim('사용처가 많은 순서')], ...impact.slice(0, 5).map(({ id, hosts, usages }) => appRow(id, `앱 ${hosts}개, ${usages}곳`, { share: usages / most })))]
       : []),
-    ...(checks.length ? [section('살펴볼 것', [element('span', 'note', `${checks.length}개`)], ...checks)] : []),
+    ...(checks.length ? [section('살펴볼 것', [], ...checks)] : []),
   ];
 }
 
@@ -386,18 +398,19 @@ function renderDetail(node: GraphNode): Node[] {
   }
   const isKnown = incoming.every((edge) => edge.usages);
   const usages = incoming.flatMap((edge) => (edge.usages ?? []).map((usage) => ({ app: edge.from, location: usage, expose: usage.expose, note: usage.checked === false ? '타입 검사 불가' : '' })));
-  const tag = element('span', 'note changed', '공개 타입이 바뀜');
-  const unused: string[] = [];
-  for (const { key, changed } of node.exposes) {
+  // 항목이 많으면 접어서 목록부터 훑어보게 한다.
+  const shown = node.exposes.filter(({ key, changed }) => changed || usages.some(({ expose }) => expose === key));
+  const isOpen = shown.length + outgoing.length <= 3;
+  const exposes = shown.map(({ key, changed }) => {
     const used = usages.filter(({ expose }) => expose === key);
-    if (used.length || changed) nodes.push(section(key || node.name, [dim(used.length ? `${used.length}곳에서 사용` : '찾은 사용처 없음'), ...(changed ? [tag.cloneNode(true)] : [])], ...files(used)));
-    else unused.push(key || node.name);
-  }
+    return fold(key, [key || node.name, ...(changed ? [element('span', 'note changed', '공개 타입이 바뀜')] : [])], used.length ? `${used.length}곳` : '찾은 사용처 없음', isOpen, ...files(used));
+  });
+  if (exposes.length) nodes.push(section('expose별 사용처', [element('span', 'note', `${exposes.length}개`)], ...exposes));
+  const unused = node.exposes.filter((expose) => !shown.includes(expose)).map(({ key }) => key || node.name);
   if (unused.length) nodes.push(section(isKnown ? '사용처를 찾지 못한 expose' : '사용처를 찾는 중', [element('span', 'note', `${unused.length}개`)], element('p', 'names', unused.join(', '))));
-  for (const edge of outgoing) {
-    const note = `사용하는 remote, ${!edge.usages ? '사용처를 찾는 중' : edge.usages.length ? `${edge.usages.length}곳` : '설정만 있고 찾은 사용처 없음'}`;
-    nodes.push(section(nameOf(edge.to), [dim(note)], ...files((edge.usages ?? []).map((usage) => ({ app: edge.from, location: usage, note: usage.expose })))));
-  }
+  const remotes = outgoing.map(({ from, to, usages: used }) =>
+    fold(to, [appIcon(nodeOf(to)), nameOf(to)], !used ? '찾는 중' : used.length ? `${used.length}곳` : '설정만 있음', isOpen, ...files((used ?? []).map((usage) => ({ app: from, location: usage, note: usage.expose })))));
+  if (remotes.length) nodes.push(section('사용하는 remote', [element('span', 'note', `${remotes.length}개`)], ...remotes));
   return nodes;
 }
 
