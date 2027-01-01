@@ -28,8 +28,8 @@ npx mf-graph
 ## 사용법
 
 ```sh
-mf-graph                       # 현재 git 저장소
-mf-graph --base origin/main    # main과 갈라진 뒤의 변경을 비교
+npx mf-graph                       # 현재 git 저장소
+npx mf-graph --base origin/main    # main과 갈라진 뒤의 변경을 비교
 ```
 
 | 옵션 | 설명 |

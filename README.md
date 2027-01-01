@@ -28,8 +28,8 @@ Your browser opens, and the page updates whenever you save a file or commit. To 
 ## Usage
 
 ```sh
-mf-graph                       # the current git repository
-mf-graph --base origin/main    # compare with where you branched off main
+npx mf-graph                       # the current git repository
+npx mf-graph --base origin/main    # compare with where you branched off main
 ```
 
 | Option | Description |
