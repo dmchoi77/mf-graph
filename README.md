@@ -9,7 +9,7 @@ English | [한국어](README.ko.md)
 When you change a type in a remote, the hosts often still pass their type checks and the problem only shows up at runtime. In a monorepo, the source of both sides is right there, so mf-graph checks them together and tells you which app and which line no longer match, before you deploy.
 
 - **Connections:** which app uses which remote, and where
-- **Compatibility issues:** removed properties, missing required properties, removed exposes and exports
+- **Compatibility issues:** removed properties, missing required properties, removed exposes and exports, renamed or deleted remotes
 - **Impact:** the apps affected when you change a remote, including those that reach it through another remote
 - **Cleanup:** exposes with no uses found, and connections that exist only in config
 
@@ -48,12 +48,14 @@ Add a script to the root `package.json`, and run it with `npm run graph`, `pnpm 
 ```sh
 npx mf-graph                       # the current git repository
 npx mf-graph --base origin/main    # compare with where you branched off main
+npx mf-graph --check --base origin/main    # for CI: no browser, exits with 1 if there are issues
 ```
 
 | Option | Description |
 |---|---|
 | `[folder]` | Folder to look at. Defaults to the whole current git repository. |
 | `--base <ref>` | Git ref to compare with. Defaults to `HEAD`, which means your uncommitted changes. |
+| `--check` | Check once without the browser and print the result. Exits with 1 if there are issues or the check could not run. |
 | `--editor <name>` | Editor that opens when you click a path: `vscode` (default), `cursor`, `windsurf`, `zed` and others. |
 | `--port <number>` | Defaults to 4400, or another port if that one is taken. |
 | `--no-open` | Do not open the browser. |
@@ -61,6 +63,8 @@ npx mf-graph --base origin/main    # compare with where you branched off main
 | `--condition <name>` | The `exports` condition that points to the source of internal packages |
 
 `--alias` and `--condition` are inferred from your code. Set them only if connections or types are found incorrectly.
+
+In CI, install packages first and fetch the history that `--base` needs, e.g. `fetch-depth: 0` in `actions/checkout`.
 
 ## Reading the graph
 
@@ -99,7 +103,7 @@ npx mf-graph --base origin/main    # compare with where you branched off main
 - **Component files:** only the scripts of `.vue`, `.svelte`, `.astro` and `.gts` files are read. Values passed in templates, and the types of component files that are exposed directly, are not compared.
 - **Nuxt:** for `<RemoteXxx>` tags, only uses and removed exposes are found. `<component :is>` and `#components` imports are not found.
 - **Nested remotes:** if the remote in the middle is in another repository, or is JavaScript or `.vue`, nothing beyond it is checked.
-- **Removing a remote:** if you remove the whole Module Federation config of a remote or rename it, hosts that still use it show it as `External` and no issue is reported.
+- **Renamed or deleted remotes:** these are found only if the host config names the remote. If the config file of the remote is still there but has no options that can be read, no issue is reported. A remote given as a URL without a name is matched by its alias, so renaming it is reported even if the URL still works.
 - **Runtime registration:** remotes registered only with `init({ remotes })` are not found.
 - **Computed config:** a name such as `` `cart${id}` `` is matched against the imports in your hosts. If some config still cannot be read, the top of the page says so.
 

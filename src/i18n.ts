@@ -160,6 +160,7 @@ Module Federation의 host와 remote 연결, 지금 변경으로 생긴 호환성
 폴더를 생략하면 현재 git 저장소 전체를 본다.
 
   --base <ref>         비교 기준 git ref (기본값 HEAD)
+  --check              브라우저 없이 한 번 검사하고, 문제가 있으면 종료 코드 1로 끝냄 (CI용)
   --editor <이름>      경로를 눌렀을 때 열 에디터: vscode, cursor, windsurf, zed 등
   --port <번호>        포트 (기본값 4400, 쓰고 있으면 다른 포트)
   --no-open            브라우저를 열지 않음
@@ -177,6 +178,7 @@ Shows how Module Federation hosts and remotes connect, and the compatibility iss
 Without a folder, it covers the whole current git repository.
 
   --base <ref>         git ref to compare with (default HEAD)
+  --check              check once without the browser and exit with 1 if there are issues (for CI)
   --editor <name>      editor that opens when you click a path: vscode, cursor, windsurf, zed, ...
   --port <number>      port (default 4400, or another one if it is taken)
   --no-open            do not open the browser
