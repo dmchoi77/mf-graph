@@ -1,22 +1,15 @@
 import type { Location } from './check.ts';
 import { layout, type Graph, type GraphEdge, type GraphNode } from './graph.ts';
 
-/** VS Code 확장이나 로컬 서버가 보내는 화면 내용. 경로는 이 컴퓨터의 실제 경로다. */
+/** 로컬 서버가 보내는 화면 내용. 경로는 이 컴퓨터의 실제 경로다. */
 export interface ViewState {
   graph: Graph;
   base: string;
   busy: boolean;
   problems: string[];
-  /** 브라우저에서 코드를 열 때 쓰는 URL scheme. VS Code 안에서는 없다. */
-  editor?: string;
+  /** 코드를 열 때 쓰는 URL scheme */
+  editor: string;
 }
-export type ViewMessage = { type: 'ready' } | { type: 'open'; place: Location };
-
-declare function acquireVsCodeApi(): {
-  postMessage(message: ViewMessage): void;
-  getState(): { selected?: string } | undefined;
-  setState(state: { selected?: string }): void;
-};
 
 const TOP = 28;
 /** #scroll의 좌우 padding */
@@ -26,11 +19,9 @@ const NODE_HEIGHT = 50;
 const MIN_GAP = 96;
 const MAX_GAP = 320;
 
-/** 브라우저에서는 undefined */
-const vscode = 'acquireVsCodeApi' in globalThis ? acquireVsCodeApi() : undefined;
 const [summary, graphBox, detail] = ['summary', 'graph', 'detail'].map((id) => document.getElementById(id)!) as [HTMLElement, HTMLElement, HTMLElement];
 let view: ViewState | undefined;
-let selected = vscode ? vscode.getState()?.selected : (sessionStorage.getItem('selected') ?? undefined);
+let selected = sessionStorage.getItem('selected') ?? undefined;
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', ...children: (Node | string)[]): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
@@ -40,8 +31,7 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', 
 }
 function select(id: string | undefined) {
   selected = id;
-  if (vscode) vscode.setState({ selected });
-  else if (id) sessionStorage.setItem('selected', id);
+  if (id) sessionStorage.setItem('selected', id);
   else sessionStorage.removeItem('selected');
   render();
 }
@@ -72,7 +62,7 @@ function renderSummary(broken: GraphEdge[]) {
   const title = broken.length
     ? `${cause} 변경으로 ${apps}개 앱, ${sum(broken, ({ breakages }) => breakages.length)}곳이 깨집니다`
     : graph.nodes.length ? (busy ? '검사하는 중입니다' : graph.nodes.some(({ exposes, isExternal }) => exposes.length && !isExternal) ? '깨진 곳이 없습니다' : '이 저장소에는 검사할 remote가 없습니다') : busy ? 'Module Federation 설정을 찾는 중입니다' : 'Module Federation 설정을 찾지 못했습니다';
-  if (!vscode) document.title = broken.length ? title : 'Module Federation';
+  document.title = broken.length ? title : 'Module Federation';
   const status = element('span', `status ${busy ? 'busy' : broken.length ? 'broken' : ''}`);
   // 검사 중에는 화면을 자주 다시 그리므로 회전이 처음으로 돌아가지 않게 한다.
   status.style.animationDelay = `-${performance.now() % 1000}ms`;
@@ -177,15 +167,11 @@ function renderDetail(node: GraphNode): Node[] {
   const { edges } = view!.graph;
   const incoming = edges.filter(({ to }) => to === node.id);
   const open = (location: Location, className: string, text: string) => {
-    const link = element(vscode ? 'button' : 'a', className, text);
+    const link = element('a', className, text);
     link.title = `${location.file}:${location.line}`;
     link.setAttribute('aria-label', `${location.file.split(/[\\/]/).pop()}:${location.line}`);
-    if (link instanceof HTMLAnchorElement) {
-      const path = location.file.replaceAll('\\', '/').replace(/^\//, '').split('/').map(encodeURIComponent).join('/');
-      link.href = `${view!.editor}://file/${path}:${location.line}:${location.column}`;
-    } else {
-      link.onclick = () => vscode!.postMessage({ type: 'open', place: location });
-    }
+    const path = location.file.replaceAll('\\', '/').replace(/^\//, '').split('/').map(encodeURIComponent).join('/');
+    link.href = `${view!.editor}://file/${path}:${location.line}:${location.column}`;
     return link;
   };
   /** 같은 파일의 위치를 한 묶음으로 보여준다. */
@@ -239,12 +225,7 @@ function receive(state: ViewState) {
   render();
 }
 new ResizeObserver(() => view && renderGraph()).observe(graphBox.parentElement!);
-if (vscode) {
-  window.addEventListener('message', ({ data }: MessageEvent<ViewState>) => receive(data));
-  vscode.postMessage({ type: 'ready' });
-} else {
-  const events = new EventSource('/events');
-  events.onmessage = ({ data }) => receive(JSON.parse(data) as ViewState);
-  // 다시 실행하면 자동으로 이어진다.
-  events.onerror = () => view && receive({ ...view, busy: false, problems: ['연결이 끊겨 화면이 갱신되지 않습니다. 명령을 다시 실행하세요.'] });
-}
+const events = new EventSource('/events');
+events.onmessage = ({ data }) => receive(JSON.parse(data) as ViewState);
+// 다시 실행하면 자동으로 이어진다.
+events.onerror = () => view && receive({ ...view, busy: false, problems: ['연결이 끊겨 화면이 갱신되지 않습니다. 명령을 다시 실행하세요.'] });

@@ -2,7 +2,7 @@ import { getHeapStatistics } from 'node:v8';
 import ts from 'typescript';
 import {
   createHost, declarationOptions, emitDeclaration, exposeText, findPackage, importsOf, openRemote, readTsConfigs, resolvedTo, resolveExpose, reuseProgram,
-  sameContract, VIRTUAL_SUFFIX, type Contract, type ProgramSlot, type RemoteState, type SourceCache,
+  sameContract, type Contract, type ProgramSlot, type RemoteState, type SourceCache,
 } from './contract.ts';
 import { externalRemotes, findEntries, loadApps, type FederationApp } from './federation.ts';
 import { overlaySystem, sourcePath, type FileSystem, type Overlay } from './files.ts';
@@ -11,8 +11,6 @@ export interface Location {
   file: string;
   line: number;
   column: number;
-  endLine: number;
-  endColumn: number;
 }
 export interface Usage extends Location {
   expose: string;
@@ -39,8 +37,6 @@ export interface Report {
   /** source는 실제 파일, changed는 base와 공개 타입이 달라졌는지 */
   exposes: { key: string; source: string; changed: boolean }[];
   hosts: HostReport[];
-  /** 공개 타입이나 expose를 바꾼 파일과, 그 안에서 처음으로 달라진 선언의 줄 */
-  edits: { file: string; line: number }[];
   /** 검사 범위에서 빠진 것과 그 이유 */
   warnings: string[];
 }
@@ -50,8 +46,6 @@ export interface CheckOptions {
   apps?: FederationApp[];
   /** remote의 공개 타입이 base와 같으면 host의 타입 검사를 생략한다. */
   skipUnchanged?: boolean;
-  /** 곧 remote가 바뀔 것으로 보고, 지금 상태의 host 검사 결과를 미리 만들어 둔다. */
-  prepare?: boolean;
 }
 export interface CheckerSettings {
   /** host가 remote를 import하는 형식. 예: '@mf/{name}'. 없으면 host의 import에서 추론한다. */
@@ -71,7 +65,6 @@ interface HostContracts {
   changed: Set<string>;
   /** base에는 있었지만 없어진 expose */
   removed: Set<string>;
-  prepare: boolean;
 }
 /** tsconfig 하나로 묶인 host 소스 */
 interface HostScan {
@@ -167,7 +160,7 @@ export class Checker {
   }
 
   /** base 시점의 remote에서는 괜찮았지만 지금의 remote에서 깨지는 host 코드를 찾는다. remote는 이름 또는 폴더. */
-  check(remoteId: string, base: Overlay, { current = new Map(), apps = this.apps(current), skipUnchanged = false, prepare = false }: CheckOptions = {}): Report {
+  check(remoteId: string, base: Overlay, { current = new Map(), apps = this.apps(current), skipUnchanged = false }: CheckOptions = {}): Report {
     const baseSys = overlaySystem(base);
     const sys = overlaySystem(current);
     const remote = apps.find((app) => app.dir === remoteId) ?? apps.find((app) => app.name === remoteId);
@@ -195,7 +188,7 @@ export class Checker {
         }
       });
     const report = { remote: remote.name, dir: remote.dir, warnings };
-    if (remote.isExternal || (skipUnchanged && !base.size && !current.size)) return { ...report, exposes: exposes(() => false), edits: [], hosts: checkHosts() };
+    if (remote.isExternal || (skipUnchanged && !base.size && !current.size)) return { ...report, exposes: exposes(() => false), hosts: checkHosts() };
 
     if (process.memoryUsage().heapUsed > MEMORY_LIMIT) {
       for (const dir of this.#remoteStates.keys()) if (dir !== remote.dir) this.#remoteStates.delete(dir);
@@ -222,17 +215,10 @@ export class Checker {
       : () => false;
     const changed = new Set([...contract.entries.keys()].filter(isChanged));
     const nothingToCheck = !changed.size && !removed.size;
-    const typesOf = (file: string, from?: Contract) => from?.files.get(file + VIRTUAL_SUFFIX);
-    let editedSources = changed.size ? edited.filter((file) => program.sources.has(file)) : [];
-    const retyped = editedSources.filter((file) => typesOf(file, contract) !== typesOf(file, baseContract));
-    // 추론된 타입을 거치면 고친 파일 자신의 공개 타입은 그대로일 수 있다.
-    if (retyped.length) editedSources = retyped;
-    const editedConfigs = removed.size ? edited.filter((file) => remote.entries.includes(file)) : [];
     return {
       ...report,
-      edits: [...new Set([...editedSources, ...editedConfigs])].map((file) => ({ file, line: changedLine(baseSys.readFile(file) ?? '', sys.readFile(file) ?? '') })),
       exposes: exposes((key) => changed.has(key)),
-      hosts: checkHosts(skipUnchanged && nothingToCheck ? undefined : { contract, baseContract: changed.size ? baseContract : undefined, changed, removed, prepare }),
+      hosts: checkHosts(skipUnchanged && nothingToCheck ? undefined : { contract, baseContract: changed.size ? baseContract : undefined, changed, removed }),
     };
   }
 
@@ -257,7 +243,7 @@ export class Checker {
         continue;
       }
 
-      const { contract, baseContract, changed, removed, prepare } = contracts;
+      const { contract, baseContract, changed, removed } = contracts;
       for (const { expose, checked: _, ...location } of usages) {
         if (removed.has(expose)) report.breakages.push({ ...location, message: `${remote.name}이(가) 더 이상 '${expose}'을(를) expose하지 않습니다.`, summary: `없어진 expose: ${expose || remote.name}` });
       }
@@ -270,17 +256,7 @@ export class Checker {
       let view = open(state.current, contract);
       const sources = usageFiles.flatMap((file) => view.program.getSourceFile(file) ?? []);
       report.usages.push(...findUsages(sources, aliases, remote.name, { program: view.program, contract }));
-      if (!baseContract) {
-        if (prepare) {
-          // 지금 프로그램이 곧 base가 된다. 비교할 결과까지 미리 계산한다.
-          Object.assign(state.base, state.current);
-          for (const source of sources) {
-            view.program.getSemanticDiagnostics(source);
-            emitDeclaration(view.program, source);
-          }
-        }
-        continue;
-      }
+      if (!baseContract) continue;
 
       // 바뀐 expose를 쓰는 파일에서 시작해, 바뀐 타입을 다시 내보내는 파일이 있으면 그 파일을 쓰는 곳으로 넓힌다.
       const visited = new Set<string>();
@@ -309,7 +285,7 @@ export class Checker {
             if (error.code === 2307 && !specifier.startsWith('.')) missing.add(specifier);
             if (existing.has(error.start)) continue;
             report.breakages.push({
-              ...locate(source, error.start, error.length),
+              ...locate(source, error.start),
               message: ts.flattenDiagnosticMessageText(error.messageText, '\n'),
               summary: summarize(error),
             });
@@ -379,15 +355,6 @@ function importersOf(scan: HostScan, resolve: (specifier: string, file: string) 
     }
   }
   return importers;
-}
-
-/** import를 빼고 처음으로 달라진 최상위 선언의 줄. 지우기만 했으면 1. */
-function changedLine(before: string, after: string): number {
-  const parse = (text: string) => ts.createSourceFile('edited.tsx', text, ts.ScriptTarget.Latest, true);
-  const known = new Set(parse(before).statements.map((statement) => statement.getText()));
-  const source = parse(after);
-  const changed = source.statements.find((statement) => !ts.isImportDeclaration(statement) && !known.has(statement.getText()));
-  return changed ? source.getLineAndCharacterOfPosition(changed.getStart()).line + 1 : 1;
 }
 
 /** remote를 쓰는 앱과 그 alias. 같은 이름의 remote가 여럿이면 폴더가 가장 가까운 것과 연결한다. */
@@ -560,7 +527,7 @@ function findUsages(
       if (!call && !isModuleSpecifier(node)) return;
       const expose = exposeKey(node.text, call ? [...aliases, remoteName] : aliases);
       if (expose === undefined) return;
-      const location = locate(source, node.getStart(), node.getWidth());
+      const location = locate(source, node.getStart());
       usages.set(`${source.fileName}:${location.line}:${expose}`, { ...location, expose, checked: isChecked(expose, call) });
     };
     visit(source);
@@ -592,8 +559,7 @@ function isTyped(promise: ts.Type): boolean {
   return !!value && !(value.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown));
 }
 
-function locate(source: ts.SourceFile, start: number, length: number): Location {
+function locate(source: ts.SourceFile, start: number): Location {
   const from = source.getLineAndCharacterOfPosition(start);
-  const to = source.getLineAndCharacterOfPosition(start + length);
-  return { file: source.fileName, line: from.line + 1, column: from.character + 1, endLine: to.line + 1, endColumn: to.character + 1 };
+  return { file: source.fileName, line: from.line + 1, column: from.character + 1 };
 }

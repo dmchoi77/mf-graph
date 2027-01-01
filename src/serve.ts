@@ -9,7 +9,7 @@ import { parseArgs } from 'node:util';
 import type { CheckerSettings, Report } from './check.ts';
 import { buildGraph } from './graph.ts';
 import { watchSources } from './watch.ts';
-import type { ViewState } from './webview.ts';
+import type { ViewState } from './page.ts';
 import type { AppIndex, Request, Response } from './worker.ts';
 
 const HELP = `사용법: mf-graph [폴더] [옵션]
@@ -59,11 +59,11 @@ worker.on('message', (message: Response) => {
 });
 worker.on('exit', (code) => fail(`검사 프로세스가 종료되었습니다(${code}).`));
 const request = (message: Request) => worker.send(message);
-request({ type: 'change' });
-watchSources(root, (files, structural) => request({ type: 'change', files, structural }));
+request({});
+watchSources(root, (files, structural) => request({ files, structural }));
 // 커밋하거나 브랜치를 바꾸면 비교 기준이 달라진다.
 const headLog = git('-C', root, 'rev-parse', '--path-format=absolute', '--git-path', 'logs/HEAD');
-if (headLog && existsSync(headLog)) watch(dirname(headLog), (_, name) => name === 'HEAD' && request({ type: 'change' }));
+if (headLog && existsSync(headLog)) watch(dirname(headLog), (_, name) => name === 'HEAD' && request({}));
 
 function send(client: ServerResponse) {
   const state: ViewState = { graph: buildGraph(apps, reports), base, busy, problems, editor };
@@ -76,20 +76,20 @@ const PAGE = `<!DOCTYPE html>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width">
   <title>Module Federation</title>
-  <link rel="stylesheet" href="/browser.css">
+  <link rel="stylesheet" href="/page.css">
 </head>
 <body>
   <div id="summary" role="status"></div>
   <div id="scroll"><div id="graph"></div></div>
   <section id="detail"></section>
-  <script src="/webview.js"></script>
+  <script src="/page.js"></script>
 </body>
 </html>`;
 const asset = (name: string) => readFileSync(join(import.meta.dirname, name));
 const pages: Record<string, [type: string, body: string | Buffer]> = {
   '/': ['text/html; charset=utf-8', PAGE],
-  '/webview.js': ['text/javascript; charset=utf-8', asset('webview.js')],
-  '/browser.css': ['text/css; charset=utf-8', asset('browser.css')],
+  '/page.js': ['text/javascript; charset=utf-8', asset('page.js')],
+  '/page.css': ['text/css; charset=utf-8', asset('page.css')],
 };
 
 const server = createServer((incoming, response) => {

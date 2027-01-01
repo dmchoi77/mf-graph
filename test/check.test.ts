@@ -120,16 +120,6 @@ test('깨진 원인을 한 줄로 요약한다', () => {
   assert.deepEqual(reasons(['cart/src/Button.tsx', 'label: string', 'label: number']), ["Type 'string' is not assignable to type 'number'."]);
 });
 
-test('고친 파일과 바뀐 선언의 위치를 알린다', () => {
-  const edits = (...changes: Edit[]) => check(...changes).edits.map(({ file, line }) => `${relative(shop, file)}:${line}`);
-  // expose가 아닌 내부 파일이고, 구현만 바뀐 formatPrice.ts는 빠진다.
-  assert.deepEqual(edits(['cart/src/types.ts', 'price', 'amount'], ['cart/src/formatPrice.ts', '원', ' KRW']), ['cart/src/types.ts:1']);
-  const second = edits(['cart/src/Button.tsx', 'export default', '\nexport type Size = 1;\nexport default']);
-  assert.deepEqual(second, ['cart/src/Button.tsx:7']);
-  assert.deepEqual(edits(['cart/module-federation.config.ts', "'./useCart'", "'./cart'"]).map((place) => place.split(':')[0]), ['cart/module-federation.config.ts']);
-  assert.deepEqual(edits(['cart/src/formatPrice.ts', '원', ' KRW']), []);
-});
-
 test('계산해 만든 remotes를 host의 import에서 추론하고, remoteAlias가 있으면 그것을 쓴다', () => {
   const edits = new Map<string, string>();
   const replace = (file: string, from: string | RegExp, to: string) => {
@@ -184,7 +174,7 @@ test('workspace에 없는 remote는 외부로 표시하고 사용처만 찾는�
   const apps = checker.apps(current);
   const external = apps.filter((app) => app.isExternal);
   assert.deepEqual(external.map(({ name }) => name), ['cart']);
-  const report = checker.check(external[0]!.dir, new Map(), { current, apps, prepare: true });
+  const report = checker.check(external[0]!.dir, new Map(), { current, apps });
   const usages = report.hosts.map((host) => `${host.name}: ${[...new Set(host.usages.map(({ expose }) => expose))].sort()}`);
   assert.deepEqual(usages.sort(), ['admin: Button,formatPrice', 'shell: Button,formatPrice,styles,useCart']);
   assert.deepEqual([report.exposes, broken(report)], [[], []]);

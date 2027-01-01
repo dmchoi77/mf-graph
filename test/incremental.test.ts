@@ -36,7 +36,7 @@ const steps: [name: string, edits: [string, string, string][]][] = [
 
 test('이전 결과를 재사용해도 처음부터 검사한 결과와 같다', () => {
   const checker = new Checker(shop);
-  checker.check('cart', new Map(), { prepare: true });
+  checker.check('cart', new Map());
   let previousConfig = '';
   for (const [name, edits] of steps) {
     const current = edit(...edits);

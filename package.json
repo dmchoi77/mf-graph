@@ -10,7 +10,6 @@
   ],
   "type": "module",
   "engines": {
-    "vscode": "^1.100.0",
     "node": ">=20.11"
   },
   "scripts": {
@@ -18,79 +17,15 @@
     "typecheck": "tsc -p .",
     "start": "npm run build && node dist/serve.js",
     "test": "npm run build && node --test test/*.test.ts",
-    "build": "rm -rf dist && esbuild src/extension.ts src/worker.ts --bundle --platform=node --target=node20 --format=cjs --external:vscode --outdir=dist --out-extension:.js=.cjs --log-level=warning && esbuild src/serve.ts --bundle --platform=node --target=node20.11 --format=esm --outdir=dist --log-level=warning && esbuild src/webview.ts src/webview.css src/browser.css --bundle --platform=browser --target=chrome123,safari17.5,firefox120 --outdir=dist --log-level=warning && cp node_modules/typescript/lib/lib.*.d.ts dist/ && cp node_modules/typescript/LICENSE.txt dist/TypeScript-LICENSE.txt",
-    "test:vscode": "npm run build && node test/vscode/run.mjs",
-    "package": "npm run build && vsce package --no-dependencies --allow-missing-repository --skip-license"
+    "build": "rm -rf dist && esbuild src/worker.ts --bundle --platform=node --target=node20 --format=cjs --outdir=dist --out-extension:.js=.cjs --log-level=warning && esbuild src/serve.ts --bundle --platform=node --target=node20.11 --format=esm --outdir=dist --log-level=warning && esbuild src/page.ts src/page.css --bundle --platform=browser --target=chrome123,safari17.5,firefox120 --outdir=dist --log-level=warning && cp node_modules/typescript/lib/lib.*.d.ts dist/ && cp node_modules/typescript/LICENSE.txt dist/TypeScript-LICENSE.txt"
   },
   "devDependencies": {
     "@module-federation/runtime": "^2.9.7",
     "@types/node": "^22.20.8",
     "@types/react": "^19.3.4",
-    "@types/vscode": "^1.100.0",
-    "@vscode/test-electron": "^4.0.0",
-    "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.28.2",
     "react": "^19.3.1",
     "typescript": "6.0.3"
   },
-  "displayName": "Module Federation Contract",
-  "description": "remote를 고치는 순간 깨지는 host 코드를 VS Code에서 보여줍니다.",
-  "publisher": "local",
-  "main": "./dist/extension.cjs",
-  "categories": [
-    "Linters",
-    "Programming Languages"
-  ],
-  "activationEvents": [
-    "workspaceContains:**/*webpack*.{js,cjs,mjs,ts,cts,mts}",
-    "workspaceContains:**/*rspack*.{js,cjs,mjs,ts,cts,mts}",
-    "workspaceContains:**/{rsbuild,vite,next,modern,module-federation,modulefederation}.config.{js,cjs,mjs,ts,cts,mts}"
-  ],
-  "capabilities": {
-    "untrustedWorkspaces": {
-      "supported": false,
-      "description": "workspace에서 git을 실행합니다."
-    },
-    "virtualWorkspaces": false
-  },
-  "contributes": {
-    "commands": [
-      {
-        "command": "mfContract.showGraph",
-        "title": "그래프 열기",
-        "category": "Module Federation"
-      },
-      {
-        "command": "mfContract.recheck",
-        "title": "다시 검사",
-        "category": "Module Federation"
-      }
-    ],
-    "configuration": {
-      "title": "Module Federation Contract",
-      "properties": {
-        "mfContract.base": {
-          "type": "string",
-          "default": "HEAD",
-          "scope": "resource",
-          "description": "비교 기준이 되는 git ref. 예: origin/main"
-        },
-        "mfContract.remoteAlias": {
-          "type": "string",
-          "default": "",
-          "scope": "resource",
-          "markdownDescription": "host가 remote를 import하는 형식. 자동으로 찾지 못할 때만 지정한다. `{name}`은 remote의 이름. 예: `@remote/{name}`"
-        },
-        "mfContract.customConditions": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "default": [],
-          "scope": "resource",
-          "markdownDescription": "모노레포의 내부 패키지를 빌드 결과물(`dist`) 대신 소스로 읽게 하는 `exports` 조건. 자동으로 찾지 못할 때만 지정한다. 예: `@scope/source`"
-        }
-      }
-    }
-  }
+  "description": "Module Federation의 host와 remote 연결, 지금 변경으로 깨지는 곳을 브라우저에서 보여줍니다."
 }

@@ -28,7 +28,7 @@ test('아무도 쓰지 않는 remote는 remote 열에 둔다', () => {
 });
 
 test('검사가 끝나기 전에도 설정만으로 연결을 만들고, 끝나면 결과를 붙인다', () => {
-  const place = { file: '/w/shell/a.ts', line: 1, column: 1, endLine: 1, endColumn: 2 };
+  const place = { file: '/w/shell/a.ts', line: 1, column: 1 };
   const apps = [
     { dir: '/w/shell', name: 'shell', exposes: [], isExternal: false, unreadable: [], remotes: [{ alias: 'cart', dir: '/w/cart' }, { alias: '@mf/cart', dir: '/w/cart' }] },
     { dir: '/w/cart', name: 'cart', exposes: ['Button'], isExternal: false, unreadable: [], remotes: [] },
@@ -39,7 +39,7 @@ test('검사가 끝나기 전에도 설정만으로 연결을 만들고, 끝나�
   assert.deepEqual(before.edges, [{ from: '/w/shell', to: '/w/cart', usages: undefined, breakages: [] }]);
 
   const report: Report = {
-    remote: 'cart', dir: '/w/cart', exposes: [{ key: 'Button', source: '/w/cart/Button.tsx', changed: true }], edits: [], warnings: [],
+    remote: 'cart', dir: '/w/cart', exposes: [{ key: 'Button', source: '/w/cart/Button.tsx', changed: true }], warnings: [],
     hosts: [{ name: 'shell', dir: '/w/shell', usages: [{ ...place, expose: 'Button' }], breakages: [{ ...place, message: '', summary: '' }] }],
   };
   assert.deepEqual(buildGraph(apps, new Map([['/w/cart', { ...report, hosts: [] }]])).edges[0]!.usages, []);

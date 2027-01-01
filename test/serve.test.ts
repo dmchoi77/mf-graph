@@ -5,7 +5,7 @@ import { get } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import type { ViewState } from '../src/webview.ts';
+import type { ViewState } from '../src/page.ts';
 
 const project = join(import.meta.dirname, '..');
 
@@ -29,7 +29,7 @@ test('명령을 실행하면 그래프를 보내고, 저장과 커밋을 따라 
     command.stdout.on('data', (data) => /http:\S+/.test(String(data)) && resolve(/http:\S+/.exec(String(data))![0]));
     command.stderr.on('data', (data) => reject(new Error(String(data))));
   });
-  assert.match(await (await fetch(url)).text(), /webview\.js/);
+  assert.match(await (await fetch(url)).text(), /page\.js/);
   const statusFor = (host: string) => new Promise((resolve) => get(url, { headers: { host } }, (response) => resolve(response.resume().statusCode)));
   assert.equal(await statusFor('evil.example'), 403);
 

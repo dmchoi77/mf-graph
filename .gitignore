@@ -1,6 +1,4 @@
 node_modules
 .omx
 dist
-.vscode-test
-*.vsix
 *.tgz

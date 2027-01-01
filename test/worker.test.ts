@@ -52,20 +52,20 @@ const breakages = (reports: Report[]) => reports.flatMap((report) => report.host
 
 test('앱 밖의 공용 파일을 고쳐도 그 파일을 쓰는 remote를 검사한다', async (t) => {
   const { root, shared, request } = start(t, { git: true });
-  const first = await request({ type: 'change' });
+  const first = await request({});
   assert.deepEqual([first.reports.length, breakages(first.reports)], [1, 0]);
 
   writeFileSync(shared, readFileSync(shared, 'utf8').replace('label', 'text'));
-  assert.equal(breakages((await request({ type: 'change', files: [shared] })).reports), 2);
+  assert.equal(breakages((await request({ files: [shared] })).reports), 2);
 
   const unrelated = join(root, 'packages/unrelated.ts');
   writeFileSync(unrelated, 'export {};');
-  assert.equal((await request({ type: 'change', files: [unrelated] })).reports.length, 0);
+  assert.equal((await request({ files: [unrelated] })).reports.length, 0);
 });
 
 test('git 저장소가 아니면 이유를 알리고 사용처는 보여준다', async (t) => {
   const { request } = start(t, { git: false });
-  const { reports, problems } = await request({ type: 'change' });
+  const { reports, problems } = await request({});
   assert.equal(reports[0]!.hosts.flatMap((host) => host.usages).length, 7);
   assert.match(problems.join(), /git 기준 시점/);
 });
@@ -73,6 +73,6 @@ test('git 저장소가 아니면 이유를 알리고 사용처는 보여준다',
 test('커밋하지 않은 변경이 있으면 사용처를 먼저 보내고 깨진 곳은 뒤에 보낸다', async (t) => {
   const { shared, request } = start(t, { git: true });
   writeFileSync(shared, readFileSync(shared, 'utf8').replace('label', 'text'));
-  const { reports } = await request({ type: 'change' });
+  const { reports } = await request({});
   assert.deepEqual(reports.map((report) => [report.hosts.flatMap((host) => host.usages).length, breakages([report])]), [[7, 0], [7, 2]]);
 });
