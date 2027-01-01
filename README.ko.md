@@ -48,12 +48,14 @@ yarn add -D mf-graph     # Yarn 1은 yarn add -DW mf-graph
 ```sh
 npx mf-graph                       # 현재 git 저장소
 npx mf-graph --base origin/main    # main과 갈라진 뒤의 변경을 비교
+npx mf-graph --check --base origin/main    # CI용: 브라우저 없이 검사하고 문제가 있으면 종료 코드 1
 ```
 
 | 옵션 | 설명 |
 |---|---|
 | `[폴더]` | 살펴볼 폴더. 기본값은 현재 git 저장소 전체 |
 | `--base <ref>` | 비교 기준 git ref. 기본값은 `HEAD`(커밋하지 않은 변경) |
+| `--check` | 브라우저 없이 한 번 검사해 결과를 출력한다. 문제가 있거나 검사하지 못하면 종료 코드 1로 끝난다. |
 | `--editor <이름>` | 경로를 눌렀을 때 열 에디터. `vscode`(기본값), `cursor`, `windsurf`, `zed` 등 |
 | `--port <번호>` | 기본값은 4400. 이미 쓰고 있으면 다른 포트로 연다. |
 | `--no-open` | 브라우저를 열지 않는다. |
@@ -61,6 +63,8 @@ npx mf-graph --base origin/main    # main과 갈라진 뒤의 변경을 비교
 | `--condition <이름>` | 내부 패키지의 소스를 가리키는 `exports` 조건 |
 
 `--alias`와 `--condition`은 코드에서 추론하므로, 연결이나 타입을 잘못 찾을 때만 지정한다.
+
+CI에서는 패키지를 먼저 설치하고 `--base`에 필요한 커밋 기록을 받아 둔다. 예: `actions/checkout`의 `fetch-depth: 0`
 
 ## 화면 읽기
 
@@ -99,7 +103,7 @@ npx mf-graph --base origin/main    # main과 갈라진 뒤의 변경을 비교
 - **컴포넌트 파일:** `.vue`, `.svelte`, `.astro`, `.gts`는 스크립트만 읽는다. 템플릿에서 넘기는 값과 컴포넌트 파일을 직접 expose한 타입은 비교하지 않는다.
 - **Nuxt:** `<RemoteXxx>` 태그는 사용처와 expose 삭제만 찾는다. `<component :is>`와 `#components` import는 찾지 못한다.
 - **중첩 remote:** 중간 remote가 다른 저장소에 있거나 JavaScript, `.vue`이면 그 너머는 확인하지 못한다.
-- **remote 삭제:** remote의 Module Federation 설정을 통째로 지우거나 이름을 바꾸면, 아직 쓰고 있는 host에는 `외부`로 보이고 문제로 표시되지 않는다.
+- **remote 이름 변경과 삭제:** host 설정에 remote 이름이 적혀 있을 때만 찾는다. remote의 설정 파일은 남아 있는데 옵션을 읽지 못하면 문제로 표시하지 않는다. 이름 없이 URL만 적은 remote는 별칭으로 맞추므로, URL이 그대로 동작해도 이름을 바꾸면 문제로 표시한다.
 - **런타임 등록:** `init({ remotes })`로만 등록한 remote는 찾지 못한다.
 - **코드로 만든 설정:** `` `cart${id}` `` 같은 이름은 host의 import와 맞춰 잇는다. 읽지 못한 설정이 남으면 화면 위쪽에 알린다.
 

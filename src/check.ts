@@ -4,7 +4,7 @@ import {
   configOf, createHost, declarationOptions, emitDeclaration, exposeKey, exposeText, findPackage, importsOf, openRemote, readTsConfigs, removeAmbientRemotes, resolvedTo,
   resolveExpose, reuseProgram, sameContract, VIRTUAL_SUFFIX, type Contract, type LinkedApp, type ProgramSlot, type RemoteState, type SourceCache,
 } from './contract.ts';
-import { externalRemotes, findEntries, loadApps, remoteNamed, type FederationApp } from './federation.ts';
+import { externalRemotes, findEntries, loadApps, remoteNamed, wasEntry, type FederationApp } from './federation.ts';
 import { overlaySystem, sourcePath, type FileSystem, type Overlay } from './files.ts';
 
 export interface Location {
@@ -64,9 +64,10 @@ export interface CheckerSettings {
 const MEMORY_LIMIT = getHeapStatistics().heap_size_limit / 4;
 
 interface HostContracts {
-  contract: Contract;
+  /** undefined if the whole remote is gone, so that only removed is known */
+  contract?: Contract;
   /** undefined if the public types are the same as at the base */
-  baseContract: Contract | undefined;
+  baseContract?: Contract;
   /** Exposes whose public types changed */
   changed: Set<string>;
   /** Exposes that existed at the base but are gone */
@@ -219,7 +220,12 @@ export class Checker {
         }
       });
     const report = { remote: remote.name, dir: remote.dir, warnings };
-    if (remote.isExternal || (skipUnchanged && !base.size && !current.size)) return { ...report, exposes: exposes(() => false), hosts: checkHosts() };
+    const edited = [...new Set([...base.keys(), ...current.keys()])];
+    if (remote.isExternal && edited.length) {
+      const removed = this.#goneExposes(remote, apps, edited, baseSys, sys, warnings);
+      return { ...report, exposes: [], hosts: checkHosts({ changed: new Set(), removed }) };
+    }
+    if (remote.isExternal || (skipUnchanged && !edited.length)) return { ...report, exposes: exposes(() => false), hosts: checkHosts() };
 
     if (process.memoryUsage().heapUsed > MEMORY_LIMIT) {
       for (const dir of this.#remoteStates.keys()) if (dir !== remote.dir) this.#remoteStates.delete(dir);
@@ -241,7 +247,6 @@ export class Checker {
       }));
       return openRemote(baseRemote, configs, baseSys, state, state.base, this.#generation, baseLinked);
     });
-    const edited = [...new Set([...base.keys(), ...current.keys()])];
     const reached = edited.filter((file) => program.sources.has(file) || baseProgram?.sources.has(file));
     const ownerOf = (file: string) => [...nested.keys()].filter(({ dir }) => file.startsWith(`${dir}/`)).sort((a, b) => b.dir.length - a.dir.length)[0];
     const owners = new Set<FederationApp | undefined>(reached.map(ownerOf));
@@ -267,6 +272,19 @@ export class Checker {
     };
   }
 
+  /** The exposes of a remote that was in the workspace at the base but was renamed or deleted since */
+  #goneExposes(remote: FederationApp, apps: readonly FederationApp[], edited: readonly string[], baseSys: FileSystem, sys: FileSystem, warnings: string[]): Set<string> {
+    const entries = new Set([...(this.#entries ?? []), ...edited.filter((file) => wasEntry(this.root, file))]);
+    const before = remoteNamed(remote.name, loadApps(this.root, [...entries], baseSys));
+    if (!before) return new Set();
+    // If its folder still has a config that cannot be read, the remote may still be there.
+    const here = apps.filter((app) => app.dir === before.dir);
+    const isUnclear = here.length ? here.some((app) => app.nameGuessed || app.unreadable.length) : this.#entries?.some((file) => file.startsWith(`${before.dir}/`));
+    if (!isUnclear) return removedExposes(before, baseSys, remote, sys);
+    warnings.push(`${remote.name}: could not tell whether it was removed, because its config could not be read`);
+    return new Set();
+  }
+
   /** Without contracts, only finds uses and does no type checking. */
   #checkHost(
     app: FederationApp,
@@ -288,7 +306,7 @@ export class Checker {
       for (const { expose, checked: _, ...location } of [...usages, ...tags]) {
         if (contracts?.removed.has(expose)) report.breakages.push({ ...location, message: `${remote.name} no longer exposes '${expose}'.`, cause: { kind: 'expose', name: expose || remote.name } });
       }
-      if (!contracts || !usages.length) {
+      if (!contracts?.contract || !usages.length) {
         report.usages.push(...usages);
         continue;
       }

@@ -4,16 +4,17 @@ import { existsSync, readFileSync, realpathSync, watch } from 'node:fs';
 import { createServer, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { totalmem } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { parseArgs } from 'node:util';
 import type { CheckerSettings, Report } from './check.ts';
 import { buildGraph } from './graph.ts';
-import { cli, pickLanguage } from './i18n.ts';
+import { cli, page as messages, pickLanguage } from './i18n.ts';
 import { watchSources } from './watch.ts';
 import type { ViewState } from './page.ts';
 import type { AppIndex, Problem, Request, Response } from './worker.ts';
 
-const text = cli[pickLanguage([Intl.DateTimeFormat().resolvedOptions().locale])];
+const language = pickLanguage([Intl.DateTimeFormat().resolvedOptions().locale]);
+const text = cli[language];
 const { positionals, values } = readArgs();
 if (values.help) {
   console.log(text.help);
@@ -44,16 +45,38 @@ worker.on('message', (message: Response) => {
     reports.set(message.report.dir, message.report);
   } else {
     ({ busy, problems } = message);
+    if (values.check && !busy) return printResult();
   }
   for (const client of clients) send(client);
 });
 worker.on('exit', (code) => fail(text.workerExited(code)));
 const request = (message: Request) => worker.send(message);
 request({});
-watchSources(root, (files, structural) => request({ files, structural }));
-// Committing or switching branches changes what the base is.
-const headLog = git('-C', root, 'rev-parse', '--path-format=absolute', '--git-path', 'logs/HEAD');
-if (headLog && existsSync(headLog)) watch(dirname(headLog), (_, name) => name === 'HEAD' && request({}));
+if (!values.check) {
+  watchSources(root, (files, structural) => request({ files, structural }));
+  // Committing or switching branches changes what the base is.
+  const headLog = git('-C', root, 'rev-parse', '--path-format=absolute', '--git-path', 'logs/HEAD');
+  if (headLog && existsSync(headLog)) watch(dirname(headLog), (_, name) => name === 'HEAD' && request({}));
+}
+
+/** For --check: prints the result and ends. Anything that kept the check from running counts as a failure. */
+function printResult() {
+  worker.removeAllListeners();
+  worker.kill();
+  const words = messages[language];
+  const { nodes, edges } = buildGraph(apps, reports);
+  if (!nodes.length) fail(words.noConfig);
+  const names = new Map(nodes.map(({ id, name }) => [id, name]));
+  const broken = edges.filter(({ breakages }) => breakages.length);
+  for (const { from, to, breakages } of broken) {
+    console.log(`${names.get(from)} → ${names.get(to)}: ${words.brokenPlaces(breakages.length)}`);
+    for (const { file, line, column, cause } of breakages) console.log(`  ${relative(root, file)}:${line}:${column}  ${words.cause(cause)}`);
+  }
+  for (const warning of new Set([...reports.values()].flatMap(({ warnings }) => warnings))) console.log(`! ${warning}`);
+  for (const problem of problems) console.error(words.problem(problem));
+  if (!broken.length && !problems.length) console.log(`${nodes.some(({ unreadable }) => unreadable.length) ? words.incomplete : words.noBreakage} (${words.comparedWith(base)})`);
+  process.exitCode = broken.length || problems.length ? 1 : 0;
+}
 
 function send(client: ServerResponse) {
   const state: ViewState = { graph: buildGraph(apps, reports), base, busy, problems, editor };
@@ -104,7 +127,7 @@ server.on('listening', () => {
   console.log(text.started(url, root, base));
   if (!values['no-open']) openBrowser(url);
 });
-server.listen(Number(values.port ?? 4400), '127.0.0.1');
+if (!values.check) server.listen(Number(values.port ?? 4400), '127.0.0.1');
 
 function openBrowser(url: string) {
   const [command, ...args] = process.platform === 'darwin' ? ['open', url] : process.platform === 'win32' ? ['cmd', '/c', 'start', '', url] : ['xdg-open', url];
@@ -125,6 +148,7 @@ function readArgs() {
       allowPositionals: true,
       options: {
         base: { type: 'string', default: 'HEAD' },
+        check: { type: 'boolean' },
         editor: { type: 'string' },
         port: { type: 'string' },
         'no-open': { type: 'boolean' },

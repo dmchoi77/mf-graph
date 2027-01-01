@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { get } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -63,4 +63,35 @@ test('shows help in the system language, or in English if the language is not su
   assert.match(help('ko_KR.UTF-8'), /^\p{Script=Hangul}/u);
   assert.match(help('en_US.UTF-8'), /^Usage/);
   assert.match(help('fr_FR.UTF-8'), /^Usage/);
+});
+
+test('--check prints the result and ends with an exit code', { timeout: 60_000 }, (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'mf-check-')));
+  t.after(() => rmSync(root, { recursive: true }));
+  cpSync(join(project, 'fixtures/shop'), root, { recursive: true });
+  symlinkSync(join(project, 'node_modules'), join(root, 'node_modules'));
+  writeFileSync(join(root, '.gitignore'), 'node_modules\n');
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: root, stdio: 'ignore' });
+  git('init');
+  git('add', '.');
+  git('commit', '-m', 'base');
+  const check = (...args: string[]) => spawnSync(process.execPath, [join(project, 'dist/serve.js'), root, '--check', ...args], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'en_US.UTF-8' } });
+
+  const clean = check();
+  assert.deepEqual([clean.status, clean.stderr], [0, '']);
+  assert.match(clean.stdout, /No compatibility issues \(compared with HEAD\)/);
+
+  const config = join(root, 'cart/module-federation.config.ts');
+  writeFileSync(config, readFileSync(config, 'utf8').replace("name: 'cart'", "name: 'basket'"));
+  const renamed = check();
+  assert.equal(renamed.status, 1, renamed.stderr);
+  assert.match(renamed.stdout, /shell → cart: 4 issues\n(.*\n)*  shell\/src\/remotes\.ts:3:\d+  Removed expose: Button/);
+
+  // Must not pass when the base cannot be read, as in a shallow clone.
+  const noBase = check('--base', 'origin/none');
+  assert.equal(noBase.status, 1);
+  assert.match(noBase.stderr, /origin\/none/);
+
+  // Nothing to check also means that the folder is wrong.
+  assert.equal(spawnSync(process.execPath, [join(project, 'dist/serve.js'), join(root, 'cart/src'), '--check']).status, 1);
 });
