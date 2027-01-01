@@ -1,0 +1,232 @@
+import { basename, dirname, join, resolve } from 'node:path';
+import ts from 'typescript';
+
+export interface FederationApp {
+  name: string;
+  /** 설정의 name을 읽지 못해 폴더 이름을 쓴 경우 true */
+  nameGuessed: boolean;
+  dir: string;
+  root: string;
+  /** 이 앱을 찾아낸 번들러 설정 파일 */
+  entries: string[];
+  /** expose 키('./' 제거) → 설정에 적힌 경로. 값을 정적으로 읽지 못하면 undefined. */
+  exposes: Map<string, string | undefined>;
+  /** import에 쓰는 alias → remote 이름 */
+  remotes: Map<string, string>;
+  /** 정적으로 읽지 못한 exposes 항목 */
+  unreadable: string[];
+  /** 정적으로 읽지 못한 remotes 항목 */
+  unreadableRemotes: string[];
+  /** 설정에 remotes가 있는지 */
+  isHost: boolean;
+  /** host의 설정에만 있고 workspace에서 찾지 못한 remote. 소스가 없어 사용처만 알 수 있다. */
+  isExternal?: boolean;
+}
+
+const SCRIPT_EXTENSIONS = ['.ts', '.mts', '.cts', '.js', '.mjs', '.cjs'];
+const CONFIG_NAME = /^(.*(webpack|rspack).*|(rsbuild|vite|next|modern|astro|module-?federation)\.config.*)\.[cm]?[jt]s$/i;
+
+/** 바뀌면 앱 구성이나 타입 해석이 통째로 달라질 수 있는 파일 */
+export function isConfigFile(path: string): boolean {
+  const name = path.slice(path.lastIndexOf('/') + 1);
+  return CONFIG_NAME.test(name) || /^(package|tsconfig.*)\.json$/.test(name);
+}
+
+export function findEntries(root: string, sys: ts.System): string[] {
+  return sys
+    .readDirectory(root, SCRIPT_EXTENSIONS, ['**/node_modules', '**/dist', '**/build/static', '**/.*'])
+    .filter((path) => CONFIG_NAME.test(path.slice(path.lastIndexOf('/') + 1)) && !path.endsWith('.d.ts'));
+}
+
+/**
+ * 번들러 설정과 그 설정이 상대 경로로 import하는 파일에서 MF 옵션을 모은다. 설정은 실행하지 않는다.
+ * remoteAlias('@mf/{name}')를 주면 workspace의 모든 remote를 그 alias로도 연결한다.
+ */
+export function loadApps(root: string, entries: readonly string[], sys: ts.System, remoteAlias?: string): FederationApp[] {
+  const apps = new Map<string, FederationApp>();
+  const unnamed: FederationApp[] = [];
+  for (const entry of entries) {
+    const dir = appDir(entry, root, sys);
+    for (const config of collectConfigs(entry, sys)) {
+      const nameNode = property(config, 'name');
+      const name = nameNode && stringValue(nameNode);
+      const key = `${dir}\0${name}`;
+      const known = name === undefined ? undefined : apps.get(key);
+      const app: FederationApp = known ?? {
+        name: name ?? basename(dir), nameGuessed: name === undefined, dir, root,
+        entries: [], exposes: new Map(), remotes: new Map(), unreadable: [], unreadableRemotes: [], isHost: false,
+      };
+      if (!app.entries.includes(entry)) app.entries.push(entry);
+      readConfig(config, app);
+      if (name === undefined) unnamed.push(app);
+      else apps.set(key, app);
+    }
+  }
+  // 이름을 읽지 못한 옵션은 같은 폴더에 앱이 하나뿐일 때 그 앱의 것으로 본다.
+  for (const app of unnamed) {
+    const siblings = [...apps.values()].filter((other) => other.dir === app.dir);
+    const target = siblings.length === 1 ? siblings[0]! : apps.get(`${app.dir}\0`);
+    if (!target) {
+      apps.set(`${app.dir}\0`, app);
+      continue;
+    }
+    for (const [key, path] of app.exposes) target.exposes.set(key, path);
+    for (const [alias, name] of app.remotes) target.remotes.set(alias, name);
+    target.unreadable.push(...app.unreadable);
+    target.unreadableRemotes.push(...app.unreadableRemotes);
+    target.isHost ||= app.isHost;
+  }
+  const found = [...apps.values()];
+  const remotes = found.filter((app) => app.exposes.size);
+  for (const app of found) {
+    app.unreadable = [...new Set(app.unreadable)];
+    app.unreadableRemotes = remoteAlias ? [] : [...new Set(app.unreadableRemotes)];
+    if (!remoteAlias || !app.isHost) continue;
+    for (const { name } of remotes) app.remotes.set(remoteAlias.replace('{name}', name), name);
+  }
+  return found;
+}
+
+/** host가 쓰지만 workspace에 없는 remote */
+export function externalRemotes(apps: readonly FederationApp[], root: string): FederationApp[] {
+  const known = new Set(apps.filter((app) => app.exposes.size).map(({ name }) => name));
+  const names = new Set(apps.flatMap((app) => [...app.remotes.values()]).filter((name) => !known.has(name)));
+  return [...names].map((name) => ({
+    name, nameGuessed: false, dir: `external:${name}`, root,
+    entries: [], exposes: new Map(), remotes: new Map(), unreadable: [], unreadableRemotes: [], isHost: false, isExternal: true,
+  }));
+}
+
+/** 설정 파일에서 위로 올라가며 처음 만나는 패키지 폴더 */
+function appDir(entry: string, root: string, sys: ts.System): string {
+  const isPackage = (dir: string) => ['package.json', 'tsconfig.json'].some((file) => sys.fileExists(join(dir, file)));
+  for (let dir = dirname(entry); dir.startsWith(root); dir = dirname(dir)) if (isPackage(dir)) return dir;
+  return dirname(entry);
+}
+
+function collectConfigs(path: string, sys: ts.System, seen = new Set<string>()): ts.ObjectLiteralExpression[] {
+  if (seen.has(path)) return [];
+  seen.add(path);
+  const text = sys.readFile(path);
+  if (text === undefined) return [];
+  const configs: ts.ObjectLiteralExpression[] = [];
+  if (/\b(exposes|remotes)\b/.test(text)) {
+    const visit = (node: ts.Node): void => {
+      if (ts.isObjectLiteralExpression(node) && (property(node, 'exposes') || property(node, 'remotes'))) configs.push(node);
+      else ts.forEachChild(node, visit);
+    };
+    visit(ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true));
+  }
+  const options = { moduleResolution: ts.ModuleResolutionKind.Bundler, module: ts.ModuleKind.ESNext, allowJs: true };
+  for (const { fileName } of ts.preProcessFile(text, true, true).importedFiles) {
+    if (!fileName.startsWith('.')) continue;
+    const resolved = ts.resolveModuleName(fileName, path, options, sys).resolvedModule?.resolvedFileName;
+    if (resolved && !resolved.endsWith('.d.ts')) configs.push(...collectConfigs(resolved, sys, seen));
+  }
+  return configs;
+}
+
+function readConfig(config: ts.ObjectLiteralExpression, app: FederationApp) {
+  readEntries(property(config, 'exposes'), app.unreadable, (key, value) => {
+    app.exposes.set(key.replace(/^\.\/?/, ''), exposeTarget(value));
+    return true;
+  });
+  const remotes = property(config, 'remotes');
+  app.isHost ||= !!remotes;
+  readEntries(remotes, app.unreadableRemotes, (alias, value) => {
+    // 이름이 적혀 있지 않으면(URL만 있는 Vite 표기 등) alias를 이름으로 본다.
+    app.remotes.set(alias, nestedString(value, 'name') ?? remoteName(value) ?? alias);
+    return true;
+  });
+}
+
+/** './src/A', ['./src/a', './src/A'], { import: … }. 배열은 마지막 모듈이 공개된다. */
+function exposeTarget(node: ts.Expression): string | undefined {
+  const value = unwrap(node);
+  if (ts.isArrayLiteralExpression(value)) return value.elements.length ? exposeTarget(value.elements.at(-1)!) : undefined;
+  const nested = ts.isObjectLiteralExpression(value) ? property(value, 'import') : undefined;
+  if (nested) return exposeTarget(nested);
+  // path.resolve(__dirname, './src/A')
+  if (ts.isCallExpression(value) && /^(path\.)?(resolve|join)$/.test(value.expression.getText())) {
+    const [base, ...rest] = value.arguments;
+    const parts = rest.map(stringValue);
+    if (base?.getText() !== '__dirname' || parts.includes(undefined)) return undefined;
+    return resolve(dirname(value.getSourceFile().fileName), ...(parts as string[]));
+  }
+  return stringValue(value);
+}
+
+function readEntries(
+  node: ts.Expression | undefined,
+  unreadable: string[],
+  add: (key: string, value: ts.Expression) => boolean,
+) {
+  if (!node) return;
+  const object = unwrap(node);
+  if (ts.isArrayLiteralExpression(object)) {
+    for (const element of object.elements) {
+      if (ts.isStringLiteralLike(element)) add(element.text, element);
+      else readEntries(element, unreadable, add);
+    }
+    return;
+  }
+  if (!ts.isObjectLiteralExpression(object)) {
+    unreadable.push(node.getText());
+    return;
+  }
+  for (const entry of object.properties) {
+    if (ts.isSpreadAssignment(entry)) {
+      readEntries(entry.expression, unreadable, add);
+      continue;
+    }
+    const ok =
+      ts.isPropertyAssignment(entry) &&
+      (ts.isIdentifier(entry.name) || ts.isStringLiteralLike(entry.name)) &&
+      add(entry.name.text, entry.initializer);
+    if (!ok) unreadable.push(entry.getText());
+  }
+}
+
+function property(object: ts.ObjectLiteralExpression, name: string): ts.Expression | undefined {
+  for (const entry of object.properties) {
+    if (ts.isPropertyAssignment(entry) && entry.name.getText().replace(/['"]/g, '') === name) return entry.initializer;
+    if (ts.isShorthandPropertyAssignment(entry) && entry.name.text === name) return entry.name;
+  }
+  return undefined;
+}
+
+/** as/satisfies/괄호를 벗기고, 같은 파일의 const는 초기값으로 바꾼다. */
+function unwrap(node: ts.Expression): ts.Expression {
+  if (ts.isAsExpression(node) || ts.isSatisfiesExpression(node) || ts.isParenthesizedExpression(node)) {
+    return unwrap(node.expression);
+  }
+  if (ts.isIdentifier(node)) {
+    for (const statement of node.getSourceFile().statements) {
+      if (!ts.isVariableStatement(statement) || !(statement.declarationList.flags & ts.NodeFlags.Const)) continue;
+      for (const { name, initializer } of statement.declarationList.declarations) {
+        if (ts.isIdentifier(name) && name.text === node.text && initializer) return unwrap(initializer);
+      }
+    }
+  }
+  return node;
+}
+
+function stringValue(node: ts.Expression): string | undefined {
+  const value = unwrap(node);
+  return ts.isStringLiteralLike(value) ? value.text : undefined;
+}
+
+function nestedString(node: ts.Expression, key: string): string | undefined {
+  const value = unwrap(node);
+  const nested = ts.isObjectLiteralExpression(value) ? property(value, key) : undefined;
+  return nested && stringValue(nested);
+}
+
+/** 'cart@http://…', `cart@${url}/…`, { external: 'cart@…' }에서 cart를 꺼낸다. */
+function remoteName(node: ts.Expression): string | undefined {
+  const value = unwrap(node);
+  const external = ts.isObjectLiteralExpression(value) ? property(value, 'external') : undefined;
+  if (external) return remoteName(external);
+  const text = ts.isTemplateExpression(value) ? value.head.text : stringValue(value);
+  return text && /^(@?[^@]+)@/.exec(text)?.[1];
+}

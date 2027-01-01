@@ -1,0 +1,599 @@
+import { getHeapStatistics } from 'node:v8';
+import ts from 'typescript';
+import {
+  createHost, declarationOptions, emitDeclaration, exposeText, findPackage, importsOf, openRemote, readTsConfigs, resolvedTo, resolveExpose, reuseProgram,
+  sameContract, VIRTUAL_SUFFIX, type Contract, type ProgramSlot, type RemoteState, type SourceCache,
+} from './contract.ts';
+import { externalRemotes, findEntries, loadApps, type FederationApp } from './federation.ts';
+import { overlaySystem, sourcePath, type FileSystem, type Overlay } from './files.ts';
+
+export interface Location {
+  file: string;
+  line: number;
+  column: number;
+  endLine: number;
+  endColumn: number;
+}
+export interface Usage extends Location {
+  expose: string;
+  /**
+   * false면 사용처의 타입이 any/unknown이거나 expose의 타입을 만들 수 없어 검사하지 못한다.
+   * 타입 검사를 생략했으면 undefined.
+   */
+  checked?: boolean;
+}
+export interface Breakage extends Location {
+  message: string;
+  /** 원인을 한 줄로 줄인 것 */
+  summary: string;
+}
+export interface HostReport {
+  name: string;
+  dir: string;
+  usages: Usage[];
+  breakages: Breakage[];
+}
+export interface Report {
+  remote: string;
+  dir: string;
+  /** source는 실제 파일, changed는 base와 공개 타입이 달라졌는지 */
+  exposes: { key: string; source: string; changed: boolean }[];
+  hosts: HostReport[];
+  /** 공개 타입이나 expose를 바꾼 파일과, 그 안에서 처음으로 달라진 선언의 줄 */
+  edits: { file: string; line: number }[];
+  /** 검사 범위에서 빠진 것과 그 이유 */
+  warnings: string[];
+}
+export interface CheckOptions {
+  current?: Overlay;
+  /** 이미 찾은 앱 목록. 없으면 workspace를 탐색한다. */
+  apps?: FederationApp[];
+  /** remote의 공개 타입이 base와 같으면 host의 타입 검사를 생략한다. */
+  skipUnchanged?: boolean;
+  /** 곧 remote가 바뀔 것으로 보고, 지금 상태의 host 검사 결과를 미리 만들어 둔다. */
+  prepare?: boolean;
+}
+export interface CheckerSettings {
+  /** host가 remote를 import하는 형식. 예: '@mf/{name}'. 없으면 host의 import에서 추론한다. */
+  remoteAlias?: string;
+  /** tsconfig에 더할 customConditions. 없으면 workspace 패키지의 exports에서 추론한다. */
+  customConditions?: readonly string[];
+}
+
+/** 이보다 많이 쓰고 있으면 다른 remote의 이전 결과를 버린다. 큰 remote는 혼자 힙의 절반 이상을 쓴다. */
+const MEMORY_LIMIT = getHeapStatistics().heap_size_limit / 4;
+
+interface HostContracts {
+  contract: Contract;
+  /** 공개 타입이 base와 같으면 undefined */
+  baseContract: Contract | undefined;
+  /** 공개 타입이 바뀐 expose */
+  changed: Set<string>;
+  /** base에는 있었지만 없어진 expose */
+  removed: Set<string>;
+  prepare: boolean;
+}
+/** tsconfig 하나로 묶인 host 소스 */
+interface HostScan {
+  config: ts.ParsedCommandLine;
+  /** 소스 파일 → import와 loadRemote에 쓴 모듈 이름 */
+  specifiers: Map<string, string[]>;
+  /** 전역 타입을 선언할 수 있어 항상 프로그램에 넣는 파일 */
+  globals: string[];
+}
+interface ScannedFile {
+  stamp: string;
+  specifiers: string[];
+  isGlobal: boolean;
+}
+interface HostState {
+  cache: SourceCache;
+  /** 바뀐 타입을 다시 내보내 추가로 검사하게 된 파일. 다음 검사에서도 프로그램에 남겨 재사용한다. */
+  extraRoots: Set<string>;
+  current: ProgramSlot;
+  base: ProgramSlot;
+}
+
+export function checkRemote(root: string, remote: string, base: Overlay, current?: Overlay, settings?: CheckerSettings): Report {
+  return new Checker(root, settings).check(remote, base, { current });
+}
+
+/** 이전 검사 결과를 재사용하는 검사기. */
+export class Checker {
+  readonly root: string;
+  readonly settings: CheckerSettings;
+  #entries: string[] | undefined;
+  #generation = 0;
+  #configs = new Map<string, ts.ParsedCommandLine[]>();
+  #remoteStates = new Map<string, RemoteState>();
+  /** remote 폴더 → host 설정 → 상태 */
+  #hostStates = new Map<string, Map<string, HostState>>();
+  #scannedFiles = new Map<string, ScannedFile>();
+  /** 같은 apps로 여러 remote를 검사할 때 host를 한 번만 훑는다. */
+  #scans = new WeakMap<FederationApp, HostScan[]>();
+  #sources = new Map<string, Set<string>>();
+
+  constructor(root: string, settings: CheckerSettings = {}) {
+    this.root = root;
+    this.settings = settings;
+  }
+
+  /** sameFiles는 파일이 생기거나 없어지지 않았고 번들러·TypeScript 설정도 그대로일 때만 쓴다. */
+  apps(current: Overlay = new Map(), sameFiles = false): FederationApp[] {
+    const sys = overlaySystem(current);
+    if (!this.#entries || !sameFiles) {
+      this.#entries = findEntries(this.root, sys);
+      this.#generation++;
+      this.#configs.clear();
+    }
+    const apps = loadApps(this.root, this.#entries, sys, this.settings.remoteAlias);
+    for (const app of apps) if (app.isHost && !this.settings.remoteAlias) this.#inferRemotes(app, apps, sys);
+    return [...apps, ...externalRemotes(apps, this.root)];
+  }
+
+  /** 설정에 적힌 것과 다른 import 형식을 host에서 찾는다. remote 이름이 들어 있고 실제 파일이나 패키지가 아닌 것이 remote다. */
+  #inferRemotes(app: FederationApp, apps: readonly FederationApp[], sys: FileSystem) {
+    const names = new Set(apps.filter((other) => other.exposes.size && other !== app).map(({ name }) => name));
+    const found = new Map<string, string>();
+    const local = new Set<string>();
+    for (const { config, specifiers } of attempt(() => this.#scanHost(app, sys)) ?? []) {
+      for (const [file, list] of specifiers) {
+        for (const specifier of list) {
+          const parts = specifier.split('/');
+          const index = parts.findIndex((part) => names.has(part));
+          if (index < 0 || specifier.startsWith('.')) continue;
+          const alias = parts.slice(0, index + 1).join('/');
+          if (app.remotes.has(alias) || local.has(alias)) continue;
+          found.set(alias, parts[index]!);
+          const target = ts.resolveModuleName(specifier, file, config.options, sys).resolvedModule;
+          // 내려받은 remote 타입(@mf-types)은 .d.ts로 해석된다.
+          const isLocal = target ? target.isExternalLibraryImport || !/\.d\.[cm]?ts$/.test(target.resolvedFileName) : findPackage(alias, app, sys);
+          if (isLocal) local.add(alias);
+        }
+      }
+    }
+    for (const alias of local) found.delete(alias);
+    for (const [alias, name] of found) app.remotes.set(alias, name);
+    if (found.size) app.unreadableRemotes = [];
+  }
+
+  #configsOf(app: FederationApp, sys: ts.System): ts.ParsedCommandLine[] {
+    return getOrCreate(this.#configs, app.dir, () => readTsConfigs(app, sys, this.settings.customConditions));
+  }
+
+  /** 마지막 검사에서 remote를 이루던 파일 */
+  sourcesOf(remoteDir: string): ReadonlySet<string> | undefined {
+    return this.#sources.get(remoteDir);
+  }
+
+  /** base 시점의 remote에서는 괜찮았지만 지금의 remote에서 깨지는 host 코드를 찾는다. remote는 이름 또는 폴더. */
+  check(remoteId: string, base: Overlay, { current = new Map(), apps = this.apps(current), skipUnchanged = false, prepare = false }: CheckOptions = {}): Report {
+    const baseSys = overlaySystem(base);
+    const sys = overlaySystem(current);
+    const remote = apps.find((app) => app.dir === remoteId) ?? apps.find((app) => app.name === remoteId);
+    if (!remote) throw new Error(`remote '${remoteId}'을 찾지 못했습니다. 발견한 앱: ${apps.map((app) => app.name).join(', ')}`);
+    const hosts = hostsOf(remote, apps);
+
+    const warnings: string[] = [];
+    for (const app of [remote, ...hosts.map(({ app }) => app)]) {
+      if (app.nameGuessed) warnings.push(`${app.name}: 설정의 name을 읽지 못해 폴더 이름을 사용함`);
+      for (const text of [...app.unreadable, ...app.unreadableRemotes]) warnings.push(`${app.name}: 설정을 정적으로 읽지 못함: ${text}`);
+    }
+    const exposes = (isChanged: (key: string) => boolean) =>
+      [...remote.exposes.keys()].flatMap((key) => {
+        const source = resolveExpose(remote, key, sys);
+        return source ? [{ key, source, changed: isChanged(key) }] : [];
+      });
+    const checkHosts = (contracts?: HostContracts) =>
+      hosts.flatMap(({ app, aliases }) => {
+        try {
+          const report = this.#checkHost(app, aliases, remote, sys, warnings, contracts);
+          return report.usages.length ? [report] : [];
+        } catch (error) {
+          warnings.push(`${app.name}: ${(error as Error).message}`);
+          return [];
+        }
+      });
+    const report = { remote: remote.name, dir: remote.dir, warnings };
+    if (remote.isExternal || (skipUnchanged && !base.size && !current.size)) return { ...report, exposes: exposes(() => false), edits: [], hosts: checkHosts() };
+
+    if (process.memoryUsage().heapUsed > MEMORY_LIMIT) {
+      for (const dir of this.#remoteStates.keys()) if (dir !== remote.dir) this.#remoteStates.delete(dir);
+      for (const dir of this.#hostStates.keys()) if (dir !== remote.dir) this.#hostStates.delete(dir);
+    }
+    const state = getOrCreate(this.#remoteStates, remote.dir, (): RemoteState => ({ cache: new Map(), current: {}, base: {} }));
+    const program = openRemote(remote, this.#configsOf(remote, sys), sys, state, state.current, this.#generation);
+    this.#sources.set(remote.dir, program.sources);
+    const baseRemote = loadApps(this.root, remote.entries, baseSys).find((app) => app.name === remote.name && app.dir === remote.dir);
+    const baseProgram = baseRemote && attempt(() => {
+      const configChanged = [...base.keys()].some((file) => /\/tsconfig[^/]*\.json$/.test(file));
+      const configs = configChanged ? readTsConfigs(baseRemote, baseSys, this.settings.customConditions) : this.#configsOf(remote, sys);
+      return openRemote(baseRemote, configs, baseSys, state, state.base, this.#generation);
+    });
+    const edited = [...new Set([...base.keys(), ...current.keys()])];
+    const outside = edited.some((file) => !file.startsWith(`${remote.dir}/`) && (program.sources.has(file) || baseProgram?.sources.has(file)));
+    const contract = program.contract(outside);
+    const baseContract = baseProgram?.contract(outside);
+    for (const key of contract.untyped) warnings.push(`${remote.name}/${key}: 타입을 만들 수 없어 검사하지 않음`);
+
+    const removed = baseRemote ? removedExposes(baseRemote, baseSys, remote, sys) : new Set<string>();
+    const isChanged = baseContract && !sameContract(baseContract, contract)
+      ? (key: string) => exposeText(baseContract, key) !== exposeText(contract, key)
+      : () => false;
+    const changed = new Set([...contract.entries.keys()].filter(isChanged));
+    const nothingToCheck = !changed.size && !removed.size;
+    const typesOf = (file: string, from?: Contract) => from?.files.get(file + VIRTUAL_SUFFIX);
+    let editedSources = changed.size ? edited.filter((file) => program.sources.has(file)) : [];
+    const retyped = editedSources.filter((file) => typesOf(file, contract) !== typesOf(file, baseContract));
+    // 추론된 타입을 거치면 고친 파일 자신의 공개 타입은 그대로일 수 있다.
+    if (retyped.length) editedSources = retyped;
+    const editedConfigs = removed.size ? edited.filter((file) => remote.entries.includes(file)) : [];
+    return {
+      ...report,
+      edits: [...new Set([...editedSources, ...editedConfigs])].map((file) => ({ file, line: changedLine(baseSys.readFile(file) ?? '', sys.readFile(file) ?? '') })),
+      exposes: exposes((key) => changed.has(key)),
+      hosts: checkHosts(skipUnchanged && nothingToCheck ? undefined : { contract, baseContract: changed.size ? baseContract : undefined, changed, removed, prepare }),
+    };
+  }
+
+  /** contracts가 없으면 타입 검사 없이 사용처만 찾는다. */
+  #checkHost(
+    app: FederationApp,
+    aliases: string[],
+    remote: FederationApp,
+    sys: FileSystem,
+    warnings: string[],
+    contracts: HostContracts | undefined,
+  ): HostReport {
+    const report: HostReport = { name: app.name, dir: app.dir, usages: [], breakages: [] };
+    const missing = new Set<string>();
+    for (const scan of this.#scanHost(app, sys)) {
+      const names = [...aliases, remote.name];
+      const mentioning = [...scan.specifiers].filter(([, list]) => list.some((name) => exposeKey(name, names) !== undefined)).map(([file]) => file);
+      const parsed = mentioning.map((file) => ts.createSourceFile(file, sys.readFile(file)!, ts.ScriptTarget.Latest, true));
+      const usages = findUsages(parsed, aliases, remote.name);
+      if (!contracts || !usages.length) {
+        report.usages.push(...usages);
+        continue;
+      }
+
+      const { contract, baseContract, changed, removed, prepare } = contracts;
+      for (const { expose, checked: _, ...location } of usages) {
+        if (removed.has(expose)) report.breakages.push({ ...location, message: `${remote.name}이(가) 더 이상 '${expose}'을(를) expose하지 않습니다.`, summary: `없어진 expose: ${expose || remote.name}` });
+      }
+      const states = getOrCreate(this.#hostStates, remote.dir, () => new Map<string, HostState>());
+      const stateKey = JSON.stringify([app.dir, scan.config.options, aliases]);
+      const state: HostState = getOrCreate(states, stateKey, (): HostState => ({ cache: new Map(), extraRoots: new Set(), current: {}, base: {} }));
+      const usageFiles = [...new Set(usages.map((usage) => usage.file))];
+      const roots = () => [...new Set([...usageFiles, ...scan.globals, ...[...state.extraRoots].filter((file) => scan.specifiers.has(file))])];
+      const open = (slot: ProgramSlot, view: Contract) => updateProgram(slot, state, roots(), scan.config.options, aliases, view, sys, this.#generation);
+      let view = open(state.current, contract);
+      const sources = usageFiles.flatMap((file) => view.program.getSourceFile(file) ?? []);
+      report.usages.push(...findUsages(sources, aliases, remote.name, { program: view.program, contract }));
+      if (!baseContract) {
+        if (prepare) {
+          // 지금 프로그램이 곧 base가 된다. 비교할 결과까지 미리 계산한다.
+          Object.assign(state.base, state.current);
+          for (const source of sources) {
+            view.program.getSemanticDiagnostics(source);
+            emitDeclaration(view.program, source);
+          }
+        }
+        continue;
+      }
+
+      // 바뀐 expose를 쓰는 파일에서 시작해, 바뀐 타입을 다시 내보내는 파일이 있으면 그 파일을 쓰는 곳으로 넓힌다.
+      const visited = new Set<string>();
+      const affected = new Set<string>();
+      let importers: Map<string, string[]> | undefined;
+      let round = [...new Set(usages.filter(({ expose }) => changed.has(expose)).map(({ file }) => file))];
+      while (round.length) {
+        round.forEach((file) => visited.add(file));
+        if (round.some((file) => !view.program.getSourceFile(file))) {
+          round.forEach((file) => state.extraRoots.add(file));
+          view = open(state.current, contract);
+        }
+        const baseView = open(state.base, baseContract);
+        const next = new Set<string>();
+        for (const file of round) {
+          const source = view.program.getSourceFile(file);
+          const baseSource = baseView.program.getSourceFile(file);
+          if (!source || !baseSource) continue;
+          const errors = typeErrors(view.program.getSemanticDiagnostics(source), aliases);
+          const existing = new Set(errors.length ? typeErrors(baseView.program.getSemanticDiagnostics(baseSource), aliases).map(({ start }) => start) : []);
+          if (existing.size) {
+            warnings.push(`${app.name}: 원래 있던 타입 오류 ${existing.size}개가 새로 깨진 곳을 가릴 수 있음: ${sourcePath(file).slice(app.dir.length + 1)}`);
+          }
+          for (const error of errors) {
+            const specifier = source.text.slice(error.start + 1, error.start + error.length - 1);
+            if (error.code === 2307 && !specifier.startsWith('.')) missing.add(specifier);
+            if (existing.has(error.start)) continue;
+            report.breakages.push({
+              ...locate(source, error.start, error.length),
+              message: ts.flattenDiagnosticMessageText(error.messageText, '\n'),
+              summary: summarize(error),
+            });
+          }
+
+          const exported = emitDeclaration(view.program, source);
+          const reexports = (specifier: string) => {
+            if (exposeKey(specifier, aliases) !== undefined) return true;
+            const target = view.resolve(specifier, file);
+            return !!target && (contract.files.has(target) || affected.has(target));
+          };
+          if (exported !== undefined && !importsOf(exported).some(reexports) && exported === emitDeclaration(baseView.program, baseSource)) continue;
+          affected.add(file);
+          importers ??= importersOf(scan, view.resolve);
+          for (const importer of importers.get(file) ?? []) if (!visited.has(importer)) next.add(importer);
+        }
+        round = [...next];
+      }
+    }
+    if (missing.size) warnings.push(`${app.name}: 찾지 못한 모듈을 거친 사용처는 놓칠 수 있음: ${[...missing].join(', ')}`);
+    const real = <T extends Location>(place: T): T => ({ ...place, file: sourcePath(place.file) });
+    return { ...report, usages: report.usages.map(real), breakages: report.breakages.map(real) };
+  }
+
+  #scanHost(app: FederationApp, sys: FileSystem): HostScan[] {
+    const known = this.#scans.get(app);
+    if (known) return known;
+    const seen = new Set<string>();
+    const scans = this.#configsOf(app, sys).map((config) => {
+      const scan: HostScan = { config, specifiers: new Map(), globals: [] };
+      for (const file of config.fileNames) {
+        if (file.endsWith('.d.ts')) {
+          scan.globals.push(file);
+          continue;
+        }
+        if (seen.has(file)) continue;
+        seen.add(file);
+        const { specifiers, isGlobal } = this.#scanFile(file, sys);
+        scan.specifiers.set(file, specifiers);
+        if (isGlobal) scan.globals.push(file);
+      }
+      return scan;
+    });
+    this.#scans.set(app, scans);
+    return scans;
+  }
+
+  #scanFile(file: string, sys: FileSystem): ScannedFile {
+    const stamp = sys.stamp(file) ?? '';
+    const known = this.#scannedFiles.get(file);
+    if (known?.stamp === stamp) return known;
+    const text = sys.readFile(file) ?? '';
+    const loaded = [...text.matchAll(/loadRemote\b[^'"`]*['"`]([^'"`]+)/g)].map((match) => match[1]!);
+    const scanned = { stamp, specifiers: [...importsOf(text), ...loaded], isGlobal: /\bdeclare\s+(global|module)\b/.test(text) };
+    this.#scannedFiles.set(file, scanned);
+    return scanned;
+  }
+}
+
+/** 파일 → 그 파일을 직접 import하는 같은 앱의 파일 */
+function importersOf(scan: HostScan, resolve: (specifier: string, file: string) => string | undefined): Map<string, string[]> {
+  const importers = new Map<string, string[]>();
+  for (const [file, specifiers] of scan.specifiers) {
+    for (const specifier of specifiers) {
+      const target = resolve(specifier, file);
+      if (target) getOrCreate(importers, target, () => []).push(file);
+    }
+  }
+  return importers;
+}
+
+/** import를 빼고 처음으로 달라진 최상위 선언의 줄. 지우기만 했으면 1. */
+function changedLine(before: string, after: string): number {
+  const parse = (text: string) => ts.createSourceFile('edited.tsx', text, ts.ScriptTarget.Latest, true);
+  const known = new Set(parse(before).statements.map((statement) => statement.getText()));
+  const source = parse(after);
+  const changed = source.statements.find((statement) => !ts.isImportDeclaration(statement) && !known.has(statement.getText()));
+  return changed ? source.getLineAndCharacterOfPosition(changed.getStart()).line + 1 : 1;
+}
+
+/** remote를 쓰는 앱과 그 alias. 같은 이름의 remote가 여럿이면 폴더가 가장 가까운 것과 연결한다. */
+export function hostsOf(remote: FederationApp, apps: readonly FederationApp[]): { app: FederationApp; aliases: string[] }[] {
+  const namesakes = apps.filter((app) => app.name === remote.name && app.exposes.size);
+  return apps.flatMap((app) => {
+    const aliases = [...app.remotes].filter(([, name]) => name === remote.name).map(([alias]) => alias);
+    if (!aliases.length || app === remote) return [];
+    const nearest = Math.max(...namesakes.map((other) => sharedDepth(other.dir, app.dir)));
+    return namesakes.length > 1 && sharedDepth(remote.dir, app.dir) < nearest ? [] : [{ app, aliases }];
+  });
+}
+
+function sharedDepth(a: string, b: string): number {
+  const [x, y] = [a.split('/'), b.split('/')];
+  const different = x.findIndex((part, index) => part !== y[index]);
+  return different < 0 ? x.length : different;
+}
+
+function getOrCreate<K, V>(map: Map<K, V>, key: K, create: () => V): V {
+  const value = map.get(key) ?? create();
+  map.set(key, value);
+  return value;
+}
+
+/** base 시점에는 tsconfig나 소스가 없었을 수 있다. */
+function attempt<T>(run: () => T): T | undefined {
+  try {
+    return run();
+  } catch {
+    return undefined;
+  }
+}
+
+function removedExposes(before: FederationApp, beforeSys: ts.System, after: FederationApp, afterSys: ts.System) {
+  const removed = new Set<string>();
+  for (const key of before.exposes.keys()) {
+    if (!resolveExpose(before, key, beforeSys)) continue;
+    const gone = after.exposes.has(key)
+      ? after.exposes.get(key) !== undefined && !resolveExpose(after, key, afterSys)
+      : !after.unreadable.length;
+    if (gone) removed.add(key);
+  }
+  return removed;
+}
+
+/** 이전 프로그램을 재사용해 contract 기준의 host 프로그램을 만든다. */
+function updateProgram(
+  slot: ProgramSlot,
+  state: HostState,
+  roots: string[],
+  configOptions: ts.CompilerOptions,
+  aliases: string[],
+  contract: Contract,
+  sys: FileSystem,
+  generation: number,
+): { program: ts.Program; resolve(specifier: string, file: string): string | undefined } {
+  const options = declarationOptions(configOptions);
+  const view: FileSystem = {
+    ...sys,
+    fileExists: (path) => contract.files.has(path) || sys.fileExists(path),
+    stamp: (path) => contract.files.get(path) ?? sys.stamp(path),
+    readFile: (path) => {
+      const text = contract.files.get(path) ?? sys.readFile(path);
+      if (text === undefined || path.includes('/node_modules/')) return text;
+      return path.endsWith('.d.ts') ? removeAmbientRemotes(path, text, aliases) : enableRemoteErrors(text, aliases);
+    },
+  };
+  const host = createHost(options, view, state.cache);
+  const moduleCache = ts.createModuleResolutionCache(host.getCurrentDirectory(), host.getCanonicalFileName, options);
+  const resolve = (specifier: string, file: string, mode?: ts.ResolutionMode, redirect?: ts.ResolvedProjectReference) => {
+    const inContract = contract.resolve(specifier, file);
+    if (inContract) return inContract;
+    const key = exposeKey(specifier, aliases);
+    if (key !== undefined) {
+      const entry = contract.entries.get(key);
+      return entry ? resolvedTo(entry) : { resolvedModule: undefined };
+    }
+    return ts.resolveModuleName(specifier, file, options, host, moduleCache, redirect, mode);
+  };
+  host.resolveModuleNameLiterals = (literals, file, redirect, opts, source) =>
+    literals.map((literal) => resolve(literal.text, file, ts.getModeForUsageLocation(source, literal, opts), redirect));
+  const key = JSON.stringify([generation, roots, [...contract.entries], [...contract.files.keys()]]);
+  const program = reuseProgram(slot, key, roots, options, host, view);
+  return { program, resolve: (specifier, file) => resolve(specifier, file).resolvedModule?.resolvedFileName };
+}
+
+/** `declare module 'cart/…'`는 실제 타입보다 우선하므로, 위치를 유지한 채 지운다. */
+function removeAmbientRemotes(path: string, text: string, aliases: string[]): string {
+  if (!text.includes('declare module')) return text;
+  const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest);
+  if (ts.isExternalModule(source)) return text;
+  for (const node of source.statements) {
+    if (!ts.isModuleDeclaration(node) || !ts.isStringLiteral(node.name) || exposeKey(node.name.text, aliases) === undefined) continue;
+    text = text.slice(0, node.pos) + text.slice(node.pos, node.end).replace(/[^\r\n]/g, ' ') + text.slice(node.end);
+  }
+  return text;
+}
+
+/**
+ * remote import 바로 위의 @ts-ignore는 타입 파일이 없을 때를 위한 것이 많은데, 실제 불일치까지 숨긴다.
+ * 위치를 유지한 채 무력화한다. 원래 있던 오류는 base와 비교할 때 걸러진다.
+ */
+function enableRemoteErrors(text: string, aliases: string[]): string {
+  if (!text.includes('@ts-')) return text;
+  const lines = text.split('\n');
+  for (const [index, line] of lines.entries()) {
+    if (!/@ts-(ignore|expect-error)/.test(line)) continue;
+    const next = lines.slice(index + 1).find((candidate) => !/^\s*(\/\/.*)?$/.test(candidate)) ?? '';
+    const isRemoteImport = [...next.matchAll(/['"`]([^'"`]+)['"`]/g)].some((match) => exposeKey(match[1]!, aliases) !== undefined);
+    if (isRemoteImport) lines[index] = line.replace(/@ts-(ignore|expect-error)/g, '@ts_$1');
+  }
+  return lines.join('\n');
+}
+
+/** 'cart/Button' → 'Button', 'cart' → '', 무관한 specifier → undefined. Vite의 '?…' 옵션은 뺀다. */
+function exposeKey(specifier: string, aliases: string[]): string | undefined {
+  for (const alias of aliases) {
+    if (specifier === alias) return '';
+    if (specifier.startsWith(`${alias}/`)) return specifier.slice(alias.length + 1).replace(/\?.*$/, '');
+  }
+  return undefined;
+}
+
+/** 타입 오류. remote 모듈을 못 찾는 오류는 removed로 따로 다루므로 뺀다. */
+function typeErrors(diagnostics: readonly ts.Diagnostic[], aliases: string[]): ts.DiagnosticWithLocation[] {
+  return diagnostics.filter((error): error is ts.DiagnosticWithLocation => {
+    if (error.category !== ts.DiagnosticCategory.Error || !error.file || error.start === undefined) return false;
+    const specifier = error.file.text.slice(error.start + 1, error.start + error.length! - 1);
+    return error.code !== 2307 || exposeKey(specifier, aliases) === undefined;
+  });
+}
+
+/** 여러 단계로 된 오류에서 알아보기 쉬운 원인을 찾는다. 없으면 가장 구체적인 TypeScript 문구를 쓴다. */
+function summarize({ messageText, code }: ts.Diagnostic): string {
+  const flatten = (chain: ts.DiagnosticMessageChain): ts.DiagnosticMessageChain[] => [chain, ...(chain.next ?? []).flatMap(flatten)];
+  const chains = typeof messageText === 'string' ? [{ messageText, code }] : flatten(messageText);
+  for (const { messageText: text, code } of chains) {
+    const quoted = /'([^']+)'/.exec(text)?.[1];
+    if ([2339, 2551].includes(code)) return `없어진 속성: ${quoted}`;
+    if ([2353, 2561].includes(code)) return `없어진 속성: ${/'([^']+)' does not exist/.exec(text)?.[1]}`;
+    if (code === 2741) return `빠진 필수 속성: ${quoted}`;
+    if ([2739, 2740].includes(code)) return `빠진 필수 속성: ${text.slice(text.lastIndexOf(': ') + 2)}`;
+    if ([2305, 2614, 2724].includes(code)) return `없어진 export: ${/exported member (?:named )?'([^']+)'/.exec(text)?.[1]}`;
+  }
+  let last = messageText;
+  while (typeof last !== 'string') last = last.next?.[0] ?? last.messageText;
+  return last;
+}
+
+/** types를 주면 각 사용처가 실제로 타입 검사되는지도 판단한다. */
+function findUsages(
+  sources: readonly ts.SourceFile[],
+  aliases: string[],
+  remoteName: string,
+  types?: { program: ts.Program; contract: Contract },
+): Usage[] {
+  const usages = new Map<string, Usage>();
+  for (const source of sources) {
+    const isChecked = (expose: string, call: ts.CallExpression | undefined) => {
+      if (!types) return undefined;
+      if (/\.[cm]?jsx?$/.test(source.fileName) && !types.program.getCompilerOptions().checkJs) return false;
+      if (!types.contract.entries.has(expose)) return false;
+      return !call || isTyped(types.program.getTypeChecker().getTypeAtLocation(call));
+    };
+    const visit = (node: ts.Node): void => {
+      ts.forEachChild(node, visit);
+      if (!ts.isStringLiteralLike(node)) return;
+      const call = loadRemoteCall(node);
+      if (!call && !isModuleSpecifier(node)) return;
+      const expose = exposeKey(node.text, call ? [...aliases, remoteName] : aliases);
+      if (expose === undefined) return;
+      const location = locate(source, node.getStart(), node.getWidth());
+      usages.set(`${source.fileName}:${location.line}:${expose}`, { ...location, expose, checked: isChecked(expose, call) });
+    };
+    visit(source);
+  }
+  return [...usages.values()];
+}
+
+function isModuleSpecifier(node: ts.StringLiteralLike): boolean {
+  const { parent } = node;
+  return (
+    ((ts.isImportDeclaration(parent) || ts.isExportDeclaration(parent)) && parent.moduleSpecifier === node) ||
+    (ts.isCallExpression(parent) &&
+      (parent.expression.kind === ts.SyntaxKind.ImportKeyword ||
+        (ts.isIdentifier(parent.expression) && parent.expression.text === 'require'))) ||
+    (ts.isLiteralTypeNode(parent) && ts.isImportTypeNode(parent.parent))
+  );
+}
+
+function loadRemoteCall(node: ts.StringLiteralLike): ts.CallExpression | undefined {
+  const call = node.parent;
+  if (!ts.isCallExpression(call) || call.arguments[0] !== node) return undefined;
+  const callee = ts.isPropertyAccessExpression(call.expression) ? call.expression.name : call.expression;
+  return ts.isIdentifier(callee) && callee.text === 'loadRemote' ? call : undefined;
+}
+
+/** Promise<T>의 T가 any/unknown이면 타입 검사가 의미 없다. */
+function isTyped(promise: ts.Type): boolean {
+  const [value] = (promise as ts.TypeReference).typeArguments ?? promise.aliasTypeArguments ?? [];
+  return !!value && !(value.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown));
+}
+
+function locate(source: ts.SourceFile, start: number, length: number): Location {
+  const from = source.getLineAndCharacterOfPosition(start);
+  const to = source.getLineAndCharacterOfPosition(start + length);
+  return { file: source.fileName, line: from.line + 1, column: from.character + 1, endLine: to.line + 1, endColumn: to.character + 1 };
+}

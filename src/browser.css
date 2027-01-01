@@ -1,0 +1,17 @@
+@import './webview.css';
+
+/* VS Code가 주는 색을 브라우저에서 대신 정한다. */
+:root {
+  color-scheme: light dark;
+  --vscode-foreground: light-dark(#1b1e24, #e8eaed);
+  --vscode-descriptionForeground: light-dark(#626a76, #9aa1ac);
+  --vscode-panel-border: light-dark(#dde1e7, #31353c);
+  --vscode-errorForeground: light-dark(#cc2936, #ff7a72);
+  --vscode-editorWidget-background: light-dark(#ffffff, #1d2025);
+  --vscode-editor-background: light-dark(#f3f5f8, #131519);
+  --vscode-editorWarning-foreground: light-dark(#8a5a00, #e3b341);
+  --vscode-focusBorder: light-dark(#2f5fdd, #7ba4ff);
+  --vscode-textLink-foreground: light-dark(#2f5fdd, #9dbbff);
+  --vscode-font-family: system-ui, sans-serif;
+  --vscode-editor-font-family: ui-monospace, Menlo, Consolas, monospace;
+}
