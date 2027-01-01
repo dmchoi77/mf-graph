@@ -1,7 +1,7 @@
 {
   "name": "mf-graph",
   "version": "0.1.0",
-  "description": "Module Federation의 host와 remote 연결, 지금 변경으로 생긴 호환성 문제를 브라우저에서 보여줍니다.",
+  "description": "See how your Module Federation hosts and remotes connect, and which host code your current changes make incompatible.",
   "keywords": [
     "module-federation",
     "microfrontend",
@@ -11,6 +11,7 @@
     "vite",
     "cli"
   ],
+  "license": "MIT",
   "bin": {
     "mf-graph": "./dist/serve.js"
   },
