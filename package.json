@@ -13,6 +13,10 @@
     "cli"
   ],
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dmchoi77/mf-graph.git"
+  },
   "bin": {
     "mf-graph": "./dist/serve.js"
   },
