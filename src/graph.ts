@@ -4,22 +4,22 @@ import type { AppIndex } from './worker.ts';
 export interface GraphNode {
   id: string;
   name: string;
-  /** UI 라이브러리와 빌드 도구. 예: ['React 19', 'Vite'] */
+  /** UI library and build tool, e.g. ['React 19', 'Vite'] */
   stack: string[];
-  /** changed는 기준 시점과 공개 타입이 달라졌는지 */
+  /** changed tells whether the public types differ from the base */
   exposes: { key: string; changed: boolean }[];
-  /** workspace에 소스가 없어 사용처만 아는 remote. exposes에는 쓰고 있는 것만 있다. */
+  /** A remote with no source in the workspace, so only its uses are known. exposes only has the ones in use. */
   isExternal: boolean;
-  /** 다른 remote의 변경 때문에 타입이 바뀌었으면 그 remote */
+  /** The other remotes whose changes altered the types of this one */
   causedBy?: string[];
-  /** 정적으로 읽지 못해 그래프에서 빠졌을 수 있는 설정 */
+  /** Config that could not be read statically, so the graph may be missing it */
   unreadable: string[];
 }
-/** from이 to를 remote로 쓴다. */
+/** from uses to as a remote. */
 export interface GraphEdge {
   from: string;
   to: string;
-  /** 설정에만 있고 쓰는 곳이 없으면 비어 있고, 아직 찾지 않았으면 undefined */
+  /** Empty if the remote is only in the config and never used, undefined if uses have not been searched yet */
   usages: Usage[] | undefined;
   breakages: Breakage[];
 }
@@ -49,11 +49,11 @@ export function buildGraph(apps: readonly AppIndex[], reports: ReadonlyMap<strin
 }
 
 export interface Overview {
-  /** 공개 타입이 바뀐 expose와 그것을 쓰는 앱 */
+  /** Exposes whose public types changed, and the apps that use them */
   changed: { id: string; key: string; hosts: string[]; usages: number }[];
-  /** 사용처가 많은 순서로 나열한 remote */
+  /** Remotes, most used first */
   impact: { id: string; hosts: number; usages: number }[];
-  /** 사용처를 찾지 못한 expose. 아직 찾는 중인 remote는 뺀다. */
+  /** Exposes with no uses found. Remotes still being searched are left out. */
   unused: { id: string; keys: string[] }[];
 }
 
@@ -74,7 +74,7 @@ export function overview({ nodes, edges }: Graph): Overview {
   return result;
 }
 
-/** 이 remote를 쓰는 앱을 거쳐 영향받을 수 있는 앱. 직접 쓰는 앱은 뺀다. via는 바로 앞에서 거치는 앱이다. */
+/** Apps that may be affected through the apps that use this remote, without those that use it directly. via is the last app in between. */
 export function indirectHosts({ edges }: Graph, id: string): { id: string; via: string }[] {
   const hostsOf = (remote: string) => edges.filter(({ to, usages }) => to === remote && usages?.length).map(({ from }) => from);
   const direct = hostsOf(id);
@@ -90,7 +90,7 @@ export function indirectHosts({ edges }: Graph, id: string): { id: string; via: 
   return found.slice(direct.length);
 }
 
-/** 화면에 보여줄 이름. 이름이 겹치는 앱은 폴더로 구분한다. */
+/** Names to show. Apps with the same name are told apart by folder. */
 function labels(apps: readonly AppIndex[]): Map<string, string> {
   const paths = apps.filter(({ isExternal }) => !isExternal).map(({ dir }) => dir.split('/'));
   const shared = paths[0]?.findIndex((part, index) => paths.some((path) => path[index] !== part)) ?? 0;
@@ -98,14 +98,14 @@ function labels(apps: readonly AppIndex[]): Map<string, string> {
   return new Map(apps.map(({ dir, name, isExternal }) => [dir, isExternal || isUnique(name) ? name : dir.split('/').slice(shared).join('/')]));
 }
 
-/** 쓰는 앱이 왼쪽, remote가 오른쪽에 오도록 나눈 열. 서로를 remote로 쓰면 먼저 방문한 앱이 왼쪽이다. */
+/** Columns with the using apps on the left and remotes on the right. If apps use each other as remotes, the one visited first goes left. */
 export function layout({ nodes, edges }: Graph): string[][] {
   const targets = new Map(nodes.map(({ id }) => [id, edges.filter((edge) => edge.from === id).map(({ to }) => to)]));
   const sources = new Map(nodes.map(({ id }) => [id, edges.filter((edge) => edge.to === id).map(({ from }) => from)]));
-  // expose가 있어도 아무도 쓰지 않고 remote를 쓰기만 하면 host로 본다.
+  // An app that has exposes but is used by no one, and only uses remotes itself, counts as a host.
   const column = new Map(nodes.map(({ id, exposes }) => [id, sources.get(id)!.length || (exposes.length && !targets.get(id)!.length) ? 1 : 0]));
 
-  // 방문을 마친 순서를 뒤집으면 쓰는 앱이 항상 먼저 온다. 순환을 만드는 연결은 무시한다.
+  // In reverse order of finished visits, a using app always comes first. Connections that form a cycle are ignored.
   const order: string[] = [];
   const state = new Map<string, 'visiting' | 'done'>();
   const cyclic = new Set<string>();
@@ -130,7 +130,7 @@ export function layout({ nodes, edges }: Graph): string[][] {
   const columns: string[][] = [];
   for (const { id } of nodes) (columns[column.get(id)!] ??= []).push(id);
   const filled = columns.filter((ids) => ids?.length);
-  // 서로 이어진 앱끼리 한 묶음으로 모은다. 큰 묶음이 위로 온다.
+  // Group apps that are connected to each other. Larger groups go on top.
   const group = new Map<string, string[]>();
   for (const { id } of nodes) {
     if (group.has(id)) continue;
@@ -141,7 +141,7 @@ export function layout({ nodes, edges }: Graph): string[][] {
     }
   }
   const groups = [...new Set(group.values())].sort((a, b) => b.length - a.length);
-  // 묶음 안에서는 이어진 앱의 평균 위치를 따라 여러 번 정렬해 선이 덜 교차하게 한다.
+  // Within a group, sort several times by the average position of connected apps so that fewer lines cross.
   for (let pass = 0; pass < 4; pass++) {
     for (const index of filled.length > 1 ? [...filled.keys(), ...[...filled.keys()].reverse()] : []) {
       const row = new Map(filled.flatMap((ids, other) => (other === index ? [] : ids.map((id, at) => [id, at / ids.length] as const))));
@@ -154,14 +154,14 @@ export function layout({ nodes, edges }: Graph): string[][] {
 
 const mean = (values: number[]) => (values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : undefined);
 
-/** 가장 긴 열은 위에서부터 채우고, 나머지 앱은 순서를 지키면서 이어진 앱의 가운데에 가깝게 둔 세로 위치 */
+/** Vertical positions: the longest column is filled from the top, and the other apps keep their order and sit close to the middle of the apps they connect to */
 export function rowsOf(columns: readonly string[][], { edges }: Graph): Map<string, number> {
   const count = Math.max(0, ...columns.map((ids) => ids.length));
   const longest = columns.findIndex((ids) => ids.length === count);
   const rows = new Map<string, number>();
   const nearest = [...columns.keys()].sort((a, b) => Math.abs(a - longest) - Math.abs(b - longest));
   for (const ids of nearest.map((index) => columns[index]!)) {
-    // 바라는 위치에서 순서를 뺀 값. 서로 겹치는 앱은 한 덩어리로 합쳐 평균에 둔다.
+    // The wanted position minus the index. Apps that would overlap are merged into one block placed at their average.
     const blocks: { shift: number; size: number }[] = [];
     for (const [index, id] of ids.entries()) {
       const wanted = mean(edges.flatMap(({ from, to }) => (from === id ? rows.get(to) : to === id ? rows.get(from) : undefined) ?? []));

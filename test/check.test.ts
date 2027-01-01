@@ -12,7 +12,7 @@ const shop = join(project, 'fixtures/shop');
 
 type Edit = [file: string, from: string, to: string] | [file: string, deleted: undefined];
 
-/** 디스크의 예제를 수정 전, edits를 적용한 것을 수정 후로 본다. */
+/** The example on disk is the state before, and the example with edits applied is the state after. */
 function check(...edits: Edit[]) {
   const current = new Map<string, string | undefined>();
   for (const [file, from, to] of edits) {
@@ -22,7 +22,7 @@ function check(...edits: Edit[]) {
       continue;
     }
     const text = current.get(path) ?? readFileSync(path, 'utf8');
-    assert.ok(text.includes(from), `${file}에 '${from}'이 없음`);
+    assert.ok(text.includes(from), `'${from}' is not in ${file}`);
     current.set(path, text.replaceAll(from, to));
   }
   return checkRemote(shop, 'cart', new Map(), current);
@@ -30,66 +30,66 @@ function check(...edits: Edit[]) {
 const broken = (report: ReturnType<typeof check>) =>
   report.hosts.flatMap((host) => host.breakages.map(({ file, line }) => `${relative(shop, file)}:${line}`)).sort();
 
-test('변경이 없으면 기존 오류가 있어도 아무것도 보고하지 않는다', () => {
+test('reports nothing without changes, even if there are existing errors', () => {
   assert.deepEqual(broken(check()), []);
 });
 
-test('사용처와 검사하지 못한 곳을 구분한다', () => {
+test('tells uses apart from places that could not be checked', () => {
   const usages = check().hosts.flatMap((host) =>
-    host.usages.map((u) => `${relative(shop, u.file)}:${u.line} ${u.expose}${u.checked ? '' : ' (미검사)'}`),
+    host.usages.map((u) => `${relative(shop, u.file)}:${u.line} ${u.expose}${u.checked ? '' : ' (unchecked)'}`),
   );
   assert.deepEqual(usages.sort(), [
     'admin/src/Cart.tsx:1 Button',
     'admin/src/price.ts:4 formatPrice',
-    'admin/src/price.ts:8 formatPrice (미검사)',
+    'admin/src/price.ts:8 formatPrice (unchecked)',
     'shell/src/Total.tsx:1 formatPrice',
     'shell/src/Total.tsx:2 useCart',
-    'shell/src/Total.tsx:3 styles (미검사)',
+    'shell/src/Total.tsx:3 styles (unchecked)',
     'shell/src/remotes.ts:3 Button',
   ]);
 });
 
-test('prop 이름을 바꾸면 lazy 래퍼를 거친 사용처까지 잡는다', () => {
+test('finds uses through a lazy wrapper when a prop is renamed', () => {
   assert.deepEqual(broken(check(['cart/src/Button.tsx', 'label', 'text'])), ['admin/src/Cart.tsx:3', 'shell/src/Header.tsx:3']);
 });
 
-test('필수 prop을 추가하면 잡는다', () => {
+test('finds an added required prop', () => {
   const report = check(['cart/src/Button.tsx', 'label: string;', 'label: string;\n  size: number;']);
   assert.deepEqual(broken(report), ['admin/src/Cart.tsx:3', 'shell/src/Header.tsx:3']);
 });
 
-test('선택 prop 추가와 내부 구현 변경은 보고하지 않는다', () => {
+test('does not report an added optional prop or internal changes', () => {
   const report = check(
     ['cart/src/Button.tsx', 'label: string;', 'label: string;\n  size?: number;'],
-    ['cart/src/formatPrice.ts', '원', ' KRW'],
+    ['cart/src/formatPrice.ts', ' KRW', ' USD'],
   );
   assert.deepEqual(broken(report), []);
 });
 
-test('경로 alias로 가져온 내부 타입이 바뀌어도 잡는다', () => {
+test('finds a changed internal type imported through a path alias', () => {
   assert.deepEqual(broken(check(['cart/src/types.ts', 'price', 'amount'])), ['shell/src/Total.tsx:7']);
 });
 
-test('타입을 지정한 loadRemote도 검사한다', () => {
+test('checks loadRemote with a type argument', () => {
   const report = check(['cart/src/formatPrice.ts', 'price: number', 'price: number, currency: string']);
   assert.deepEqual(broken(report), ['admin/src/price.ts:5', 'shell/src/Total.tsx:7']);
 });
 
-test('expose 이름을 바꾸면 타입 없는 loadRemote까지 잡는다', () => {
+test('finds untyped loadRemote calls too when an expose is renamed', () => {
   const report = check(['cart/module-federation.config.ts', './formatPrice\'', './price\'']);
   assert.deepEqual(broken(report), ['admin/src/price.ts:4', 'admin/src/price.ts:8', 'shell/src/Total.tsx:1']);
 });
 
-test('expose된 파일을 지우면 잡는다', () => {
+test('finds a deleted exposed file', () => {
   assert.deepEqual(broken(check(['cart/src/Button.tsx', undefined])), ['admin/src/Cart.tsx:1', 'shell/src/remotes.ts:3']);
 });
 
-test('host를 함께 고치면 고친 곳은 보고하지 않는다', () => {
+test('does not report host code that was fixed along with the remote', () => {
   const report = check(['cart/src/Button.tsx', 'label', 'text'], ['shell/src/Header.tsx', 'label', 'text']);
   assert.deepEqual(broken(report), ['admin/src/Cart.tsx:3']);
 });
 
-test('remotes의 external 표기도 읽는다', () => {
+test('reads the external form of remotes', () => {
   const report = check(
     ['admin/module-federation.config.ts', "name: 'cart', entry: '", "external: 'cart@"],
     ['cart/src/Button.tsx', 'label', 'text'],
@@ -97,31 +97,31 @@ test('remotes의 external 표기도 읽는다', () => {
   assert.deepEqual(broken(report), ['admin/src/Cart.tsx:3', 'shell/src/Header.tsx:3']);
 });
 
-test('exposes를 정적으로 읽지 못하면 삭제로 오해하지 않고 경고만 한다', () => {
+test('only warns when exposes cannot be read statically, without treating them as removed', () => {
   const report = check(['cart/module-federation.config.ts', "'./Button': './src/Button'", '...getExposes()']);
   assert.deepEqual(broken(report), []);
   assert.ok(report.warnings.some((warning) => warning.includes('getExposes')));
 });
 
-test('remote import에 붙은 @ts-ignore가 불일치를 숨기지 못한다', () => {
+test('does not let @ts-ignore on a remote import hide a mismatch', () => {
   const typed = ['shell/src/remotes.ts', "lazy(() => import('cart/Button'))", `lazy<(props: { label: string }) => any>(() =>
-  // @ts-ignore 타입 파일이 없을 때를 위한 주석
+  // @ts-ignore for when the type file is missing
   import('cart/Button'))`] satisfies Edit;
   assert.deepEqual(broken(check(typed)), []);
   assert.deepEqual(broken(check(typed, ['cart/src/Button.tsx', 'label', 'text'])), ['admin/src/Cart.tsx:3', 'shell/src/remotes.ts:5']);
 });
 
-test('깨진 원인을 한 줄로 요약한다', () => {
-  const reasons = (...edits: Edit[]) => [...new Set(check(...edits).hosts.flatMap((host) => host.breakages.map(({ cause }) => page.ko.cause(cause))))];
-  assert.deepEqual(reasons(['cart/src/Button.tsx', 'label', 'text']), ['삭제된 속성: label']);
-  assert.deepEqual(reasons(['cart/src/Button.tsx', 'label: string;', 'label: string;\n  size: number;']), ['누락된 필수 속성: size']);
-  assert.deepEqual(reasons(['cart/src/types.ts', 'price', 'amount']), ['삭제된 속성: price']);
-  assert.deepEqual(reasons(['cart/module-federation.config.ts', "'./useCart'", "'./cart'"]), ['삭제된 expose: useCart']);
-  // 쉽게 바꾸지 못하는 오류는 가장 구체적인 TypeScript 문구를 쓴다.
+test('summarizes the cause in one line', () => {
+  const reasons = (...edits: Edit[]) => [...new Set(check(...edits).hosts.flatMap((host) => host.breakages.map(({ cause }) => page.en.cause(cause))))];
+  assert.deepEqual(reasons(['cart/src/Button.tsx', 'label', 'text']), ['Removed property: label']);
+  assert.deepEqual(reasons(['cart/src/Button.tsx', 'label: string;', 'label: string;\n  size: number;']), ['Missing required property: size']);
+  assert.deepEqual(reasons(['cart/src/types.ts', 'price', 'amount']), ['Removed property: price']);
+  assert.deepEqual(reasons(['cart/module-federation.config.ts', "'./useCart'", "'./cart'"]), ['Removed expose: useCart']);
+  // Errors that are hard to simplify use the most specific TypeScript message.
   assert.deepEqual(reasons(['cart/src/Button.tsx', 'label: string', 'label: number']), ["Type 'string' is not assignable to type 'number'."]);
 });
 
-test('계산해 만든 remotes를 host의 import에서 추론하고, remoteAlias가 있으면 그것을 쓴다', () => {
+test('infers computed remotes from the imports in the host, and uses remoteAlias if given', () => {
   const edits = new Map<string, string>();
   const replace = (file: string, from: string | RegExp, to: string) => {
     const path = join(shop, file);
@@ -136,18 +136,18 @@ test('계산해 만든 remotes를 host의 import에서 추론하고, remoteAlias
   assert.deepEqual(places(), ['shell/src/Header.tsx:3']);
   assert.deepEqual(places('@mf/{name}'), ['shell/src/Header.tsx:3']);
   assert.deepEqual(places('@other/{name}'), []);
-  // expose가 없어져도 추론은 그대로여야 한다.
+  // Inference must not change when an expose is gone.
   replace('cart/module-federation.config.ts', "'./Button'", "'./Btn'");
   assert.deepEqual(places(), ['shell/src/remotes.ts:3']);
 });
 
-test('host의 패키지를 찾지 못하면 놓칠 수 있다고 경고한다', () => {
-  assert.deepEqual(check().warnings.filter((warning) => warning.includes('찾지 못한')), []);
+test('warns that issues may be missed when a package of the host cannot be found', () => {
+  assert.deepEqual(check().warnings.filter((warning) => warning.includes('could not be found')), []);
   const report = check(['shell/src/remotes.ts', "'react'", "'not-installed'"], ['cart/src/Button.tsx', 'label', 'text']);
   assert.ok(report.warnings.some((warning) => warning.startsWith('shell') && warning.includes('not-installed')));
 });
 
-test('CLI는 git 기준 시점과 비교한다', (t) => {
+test('the CLI compares with the git base', (t) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'mf-contract-')));
   t.after(() => rmSync(root, { recursive: true }));
   cpSync(shop, root, { recursive: true });
@@ -168,8 +168,8 @@ test('CLI는 git 기준 시점과 비교한다', (t) => {
   assert.match(result.stdout, /shell\/src\/Header\.tsx:3/);
 });
 
-test('workspace에 없는 remote는 외부로 표시하고 사용처만 찾는다', () => {
-  // cart 폴더가 다른 저장소에 있는 경우. admin은 다른 alias로 같은 remote를 쓴다.
+test('marks a remote outside the workspace as external and only finds its uses', () => {
+  // As if the cart folder were in another repository. admin uses the same remote by another alias.
   const current = new Map([[join(shop, 'cart/module-federation.config.ts'), undefined]]);
   const checker = new Checker(shop);
   const apps = checker.apps(current);

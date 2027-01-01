@@ -1,3 +1,3 @@
 export function formatPrice(price: number) {
-  return `${price.toLocaleString()}원`;
+  return `${price.toLocaleString()} KRW`;
 }

@@ -33,7 +33,7 @@ let problems: Problem[] = [];
 const clients = new Set<ServerResponse>();
 
 const settings: CheckerSettings = { remoteAlias: values.alias, customConditions: values.condition };
-// 큰 remote는 혼자 4GB를 쓴다.
+// A large remote takes 4 GB on its own.
 const memory = Math.min(8192, Math.floor((totalmem() / 2 ** 20) * 0.6));
 const worker = fork(join(import.meta.dirname, 'worker.cjs'), [root, base, JSON.stringify(settings)], { execArgv: [`--max-old-space-size=${memory}`] });
 worker.on('message', (message: Response) => {
@@ -51,7 +51,7 @@ worker.on('exit', (code) => fail(text.workerExited(code)));
 const request = (message: Request) => worker.send(message);
 request({});
 watchSources(root, (files, structural) => request({ files, structural }));
-// 커밋하거나 브랜치를 바꾸면 비교 기준이 달라진다.
+// Committing or switching branches changes what the base is.
 const headLog = git('-C', root, 'rev-parse', '--path-format=absolute', '--git-path', 'logs/HEAD');
 if (headLog && existsSync(headLog)) watch(dirname(headLog), (_, name) => name === 'HEAD' && request({}));
 
@@ -83,7 +83,7 @@ const pages: Record<string, [type: string, body: string | Buffer]> = {
 };
 
 const server = createServer((incoming, response) => {
-  // 다른 사이트가 도메인을 이 주소로 바꿔 소스 경로를 읽어 가지 못하게 한다.
+  // Keep other sites from pointing their domain at this address to read source paths.
   if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(incoming.headers.host ?? '')) return response.writeHead(403).end();
   if (incoming.url === '/events') {
     response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });

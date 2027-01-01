@@ -5,8 +5,8 @@ const IGNORED = /^(node_modules|dist|@mf-types|\..+)$/;
 const SOURCE = /\.([cm]?[jt]sx?|json|vue|svelte|astro|g[jt]s)$/;
 
 /**
- * root 아래 소스가 바뀌면 알린다. structural은 파일이 생기거나 없어졌는지다.
- * Linux의 재귀 감시는 node_modules까지 모두 감시하므로 perDirectory로 소스 폴더만 하나씩 감시한다.
+ * Notifies when sources under root change. structural tells whether files were added or removed.
+ * On Linux, a recursive watch would include all of node_modules, so perDirectory watches the source folders one by one.
  */
 export function watchSources(
   root: string,
@@ -41,7 +41,7 @@ export function watchSources(
       }
     }
   };
-  // 운영체제마다 이벤트 종류가 달라, 알고 있던 파일인지와 지금 있는지만 본다.
+  // Event types differ by operating system, so only look at whether the file was known and whether it exists now.
   const touched = (path: string) => {
     if (path.slice(root.length + 1).split(sep).some((part) => IGNORED.test(part))) return;
     const stat = statSync(path, { throwIfNoEntry: false });
@@ -67,7 +67,7 @@ export function watchSources(
   };
   const start = (dir: string) => {
     const watcher = watch(dir, { recursive: !perDirectory }, (_, name) => name && touched(join(dir, name)));
-    watcher.on('error', () => watcher.close()); // 감시하던 폴더가 지워진 경우
+    watcher.on('error', () => watcher.close()); // The watched folder was deleted
     watchers.set(dir, watcher);
   };
 
@@ -79,7 +79,7 @@ export function watchSources(
   };
 }
 
-/** 훑는 사이에 지워진 폴더는 빈 것으로 본다. */
+/** A folder deleted during the scan counts as empty. */
 function list(dir: string) {
   try {
     return readdirSync(dir, { withFileTypes: true });

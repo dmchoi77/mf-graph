@@ -3,34 +3,34 @@ import ts from 'typescript';
 
 export interface FederationApp {
   name: string;
-  /** 설정의 name을 읽지 못해 폴더 이름을 쓴 경우 true */
+  /** true if the name in the config could not be read and the folder name is used instead */
   nameGuessed: boolean;
-  /** name을 `remoteApp${id}`처럼 만들어 쓰면, 만들어질 수 있는 이름의 형태 */
+  /** The pattern of possible names when the name is computed, as in `remoteApp${id}` */
   namePattern?: RegExp;
   dir: string;
   root: string;
-  /** 이 앱을 찾아낸 번들러 설정 파일 */
+  /** The bundler config file where this app was found */
   entries: string[];
-  /** expose 키('./' 제거) → 설정에 적힌 경로. 값을 정적으로 읽지 못하면 undefined. */
+  /** Expose key (without './') → path written in the config. undefined if the value could not be read statically. */
   exposes: Map<string, string | undefined>;
-  /** import에 쓰는 alias → remote 이름 */
+  /** Alias used in imports → remote name */
   remotes: Map<string, string>;
-  /** 정적으로 읽지 못한 exposes 항목 */
+  /** Entries of exposes that could not be read statically */
   unreadable: string[];
-  /** 정적으로 읽지 못한 remotes 항목 */
+  /** Entries of remotes that could not be read statically */
   unreadableRemotes: string[];
-  /** 설정에 remotes가 있는지 */
+  /** Whether the config has remotes */
   isHost: boolean;
-  /** Nuxt 앱이면 설정에 적힌 remote alias → remoteComponents에 적힌 expose */
+  /** For a Nuxt app, remote alias in the config → exposes listed in remoteComponents */
   nuxtRemotes?: Map<string, string[]>;
-  /** host의 설정에만 있고 workspace에서 찾지 못한 remote. 소스가 없어 사용처만 알 수 있다. */
+  /** A remote that is only in the configs of hosts and was not found in the workspace. Without its source, only its uses are known. */
   isExternal?: boolean;
 }
 
 const SCRIPT_EXTENSIONS = ['.ts', '.mts', '.cts', '.js', '.mjs', '.cjs'];
 const CONFIG_NAME = /^(.*(webpack|rspack).*|(rsbuild|vite|next|nuxt|modern|astro|module-?federation)\.config.*)\.[cm]?[jt]s$/i;
 
-/** 바뀌면 앱 구성이나 타입 해석이 통째로 달라질 수 있는 파일 */
+/** Files that can completely change the set of apps or how types are resolved */
 export function isConfigFile(path: string): boolean {
   const name = path.slice(path.lastIndexOf('/') + 1);
   return CONFIG_NAME.test(name) || /^(package|tsconfig.*)\.json$/.test(name);
@@ -43,8 +43,8 @@ export function findEntries(root: string, sys: ts.System): string[] {
 }
 
 /**
- * 번들러 설정과 그 설정이 상대 경로로 import하는 파일에서 MF 옵션을 모은다. 설정은 실행하지 않는다.
- * remoteAlias('@mf/{name}')를 주면 workspace의 모든 remote를 그 alias로도 연결한다.
+ * Collects the MF options from bundler configs and the files they import by relative path. The configs are not executed.
+ * With remoteAlias ('@remote/{name}'), every remote in the workspace is also linked by that alias.
  */
 export function loadApps(root: string, entries: readonly string[], sys: ts.System, remoteAlias?: string): FederationApp[] {
   const apps = new Map<string, FederationApp>();
@@ -54,7 +54,7 @@ export function loadApps(root: string, entries: readonly string[], sys: ts.Syste
     const nuxt = /^nuxt\./i.test(basename(entry)) ? readNuxt(entry, dir, sys) : undefined;
     for (const config of [...collectConfigs(entry, sys), ...(nuxt?.configs ?? [])]) {
       const nameNode = property(config, 'name');
-      const name = nameNode ? stringValue(nameNode) : nuxt && 'remote'; // Nuxt 모듈의 기본 이름
+      const name = nameNode ? stringValue(nameNode) : nuxt && 'remote'; // The default name of the Nuxt module
       const key = `${dir}\0${name}`;
       const known = name === undefined ? undefined : apps.get(key);
       const app: FederationApp = known ?? {
@@ -68,7 +68,7 @@ export function loadApps(root: string, entries: readonly string[], sys: ts.Syste
       else apps.set(key, app);
     }
   }
-  // 이름을 읽지 못한 옵션은 같은 폴더에 앱이 하나뿐일 때 그 앱의 것으로 본다.
+  // Options whose name could not be read belong to the app in the same folder if there is only one.
   for (const app of unnamed) {
     const siblings = [...apps.values()].filter((other) => other.dir === app.dir);
     const target = siblings.length === 1 ? siblings[0]! : apps.get(`${app.dir}\0`);
@@ -95,7 +95,7 @@ export function loadApps(root: string, entries: readonly string[], sys: ts.Syste
   return found;
 }
 
-/** 이 이름으로 만들어지는 remote. 이름이 같은 것이 먼저이고, 여러 형태에 맞으면 추측하지 않는다. */
+/** The remote that this name can be computed from. An exact name comes first; if several patterns match, do not guess. */
 export function remoteNamed(name: string, apps: readonly FederationApp[]): FederationApp | undefined {
   const remotes = apps.filter((app) => app.exposes.size);
   const exact = remotes.find((app) => app.name === name);
@@ -103,7 +103,7 @@ export function remoteNamed(name: string, apps: readonly FederationApp[]): Feder
   return exact ?? (similar.length === 1 ? similar[0] : undefined);
 }
 
-/** host가 쓰지만 workspace에 없는 remote */
+/** Remotes that hosts use but the workspace does not have */
 export function externalRemotes(apps: readonly FederationApp[], root: string): FederationApp[] {
   const known = new Set(apps.filter((app) => app.exposes.size).map(({ name }) => name));
   const names = new Set(apps.flatMap((app) => [...app.remotes.values()]).filter((name) => !known.has(name)));
@@ -116,7 +116,7 @@ export function externalRemotes(apps: readonly FederationApp[], root: string): F
 const LIBRARIES: Record<string, string> = {
   react: 'React', preact: 'Preact', vue: 'Vue', svelte: 'Svelte', 'solid-js': 'Solid', '@angular/core': 'Angular', lit: 'Lit', 'ember-source': 'Ember', alpinejs: 'Alpine.js',
 };
-/** [이름, 설정 파일 이름, 패키지]. 다른 도구를 감싸는 것이 앞에 온다. */
+/** [name, config file name, package]. Tools that wrap other tools come first. */
 const TOOLS: [string, RegExp, string][] = [
   ['Next.js', /^next\./i, 'next'],
   ['Nuxt', /^nuxt\./i, 'nuxt'],
@@ -128,13 +128,13 @@ const TOOLS: [string, RegExp, string][] = [
   ['Webpack', /webpack/i, 'webpack'],
 ];
 
-/** 앱이 쓰는 UI 라이브러리와 빌드 도구. 예: ['React 19', 'Vite'] */
+/** The UI library and build tool of an app, e.g. ['React 19', 'Vite'] */
 export function stackOf(app: FederationApp, sys: ts.System): string[] {
   if (app.isExternal) return [];
   const own = readPackage(join(app.dir, 'package.json'), sys);
-  // 직접 쓰는 것이 없을 때만 개발용 의존성을 본다.
+  // Look at development dependencies only when there is no direct one.
   let libraries = [own.dependencies, { ...own.peerDependencies, ...own.devDependencies }].map(librariesIn).find((found) => found.length) ?? [];
-  // 의존성을 저장소 루트에 모아 두면 어느 앱의 것인지 알 수 없으므로 하나뿐일 때만 쓴다.
+  // When dependencies are kept at the repository root, there is no telling which app they belong to, so use them only if there is just one.
   for (let dir = app.dir; !libraries.length && dir !== app.root && dir !== dirname(dir); ) {
     dir = dirname(dir);
     const shared = readPackage(join(dir, 'package.json'), sys);
@@ -152,7 +152,7 @@ export function stackOf(app: FederationApp, sys: ts.System): string[] {
 
 const librariesIn = (dependencies: Record<string, string> = {}) => Object.entries(dependencies).filter(([name]) => Object.hasOwn(LIBRARIES, name));
 
-/** 설치된 버전을 먼저 본다. package.json에는 'catalog:'처럼 버전이 없을 수 있다. */
+/** Looks at the installed version first. package.json may not have a version, as in 'catalog:'. */
 function majorVersion(name: string, range: string, from: string, sys: ts.System): string | undefined {
   for (let dir = from; ; dir = dirname(dir)) {
     const { version } = readPackage(join(dir, 'node_modules', name, 'package.json'), sys);
@@ -165,11 +165,11 @@ function readPackage(path: string, sys: ts.System): { version?: string } & Parti
   try {
     return JSON.parse(sys.readFile(path) ?? '{}');
   } catch {
-    return {}; // 저장하는 중이면 다음 변경에서 다시 읽는다.
+    return {}; // The file is being saved, so it is read again on the next change.
   }
 }
 
-/** 설정 파일에서 위로 올라가며 처음 만나는 패키지 폴더 */
+/** The first package folder found going up from the config file */
 function appDir(entry: string, root: string, sys: ts.System): string {
   const isPackage = (dir: string) => ['package.json', 'tsconfig.json'].some((file) => sys.fileExists(join(dir, file)));
   for (let dir = dirname(entry); dir.startsWith(root); dir = dirname(dir)) if (isPackage(dir)) return dir;
@@ -206,22 +206,22 @@ function readConfig(config: ts.ObjectLiteralExpression, app: FederationApp) {
   const remotes = property(config, 'remotes');
   app.isHost ||= !!remotes;
   readEntries(remotes, app.unreadableRemotes, (alias, value) => {
-    // 이름이 적혀 있지 않으면(URL만 있는 Vite 표기 등) alias를 이름으로 본다.
+    // If there is no name, as with URL-only remotes in Vite, treat the alias as the name.
     app.remotes.set(alias, nestedString(value, 'name') ?? remoteName(value) ?? alias);
     return true;
   });
 }
 
-/** @module-federation/nuxt의 옵션. exposedDir의 컴포넌트는 설정에 적지 않아도 파일 이름으로 공개된다. */
+/** Options of @module-federation/nuxt. Components in exposedDir are exposed by file name without being listed in the config. */
 function readNuxt(entry: string, dir: string, sys: ts.System): { configs: ts.ObjectLiteralExpression[]; apply(app: FederationApp): void } {
   const extensions = ['.vue', '.ts', '.tsx', '.js', '.jsx', '.mjs'];
   let options: ts.ObjectLiteralExpression | undefined;
   let srcDir: string | undefined;
   const visit = (node: ts.Node): void => {
-    // 다른 모듈의 옵션에도 srcDir이 있으므로 defineNuxtConfig에 바로 적힌 것만 본다.
+    // Options of other modules can have a srcDir too, so only look at what is written directly in defineNuxtConfig.
     const isTop = ts.isPropertyAssignment(node) && (ts.isCallExpression(node.parent.parent) || ts.isExportAssignment(node.parent.parent));
     if (isTop && node.name.getText() === 'srcDir') srcDir ??= stringValue(node.initializer);
-    // moduleFederation: {…} 또는 modules: [['@module-federation/nuxt', {…}]]
+    // moduleFederation: {…} or modules: [['@module-federation/nuxt', {…}]]
     const isInline = ts.isArrayLiteralExpression(node) && node.elements[0] && stringValue(node.elements[0]) === '@module-federation/nuxt';
     const value = isInline ? node.elements[1] : ts.isPropertyAssignment(node) && node.name.getText() === 'moduleFederation' ? node.initializer : undefined;
     const object = value && unwrap(value);
@@ -229,7 +229,7 @@ function readNuxt(entry: string, dir: string, sys: ts.System): { configs: ts.Obj
     ts.forEachChild(node, visit);
   };
   visit(ts.createSourceFile(entry, sys.readFile(entry) ?? '', ts.ScriptTarget.Latest, true));
-  // Nuxt 4는 app/이 소스 폴더다. router.options만 있으면 이전 구조로 본다.
+  // In Nuxt 4, app/ is the source folder. If it only has router.options, assume the older structure.
   srcDir ??= sys.readDirectory(join(dir, 'app'), extensions).some((file) => !basename(file).startsWith('router.options')) ? 'app' : '';
   const fromAlias = (path: string) => {
     const [, alias, rest] = /^(~~?|@@?)(\/.*)$/.exec(path) ?? [];
@@ -261,7 +261,7 @@ function readNuxt(entry: string, dir: string, sys: ts.System): { configs: ts.Obj
 
 const pascalCase = (name: string) => name.split(/[^A-Za-z0-9]+/).map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join('');
 
-/** './src/A', ['./src/a', './src/A'], { import: … }. 배열은 마지막 모듈이 공개된다. */
+/** './src/A', ['./src/a', './src/A'], { import: … }. For an array, the last module is exposed. */
 function exposeTarget(node: ts.Expression): string | undefined {
   const value = unwrap(node);
   if (ts.isArrayLiteralExpression(value)) return value.elements.length ? exposeTarget(value.elements.at(-1)!) : undefined;
@@ -316,7 +316,7 @@ function property(object: ts.ObjectLiteralExpression, name: string): ts.Expressi
   return undefined;
 }
 
-/** as/satisfies/괄호를 벗기고, 같은 파일의 const는 초기값으로 바꾼다. */
+/** Unwraps as/satisfies/parentheses and replaces a const of the same file with its initial value. */
 function unwrap(node: ts.Expression): ts.Expression {
   if (ts.isAsExpression(node) || ts.isSatisfiesExpression(node) || ts.isParenthesizedExpression(node)) {
     return unwrap(node.expression);
@@ -337,7 +337,7 @@ function stringValue(node: ts.Expression): string | undefined {
   return ts.isStringLiteralLike(value) ? value.text : undefined;
 }
 
-/** `remoteApp${id}`와 id ? `remoteApp${id}` : 'remoteApp'을 정규식으로 바꾼다. 고정된 글자가 없으면 아무 이름에나 맞으므로 쓰지 않는다. */
+/** Turns `remoteApp${id}` and id ? `remoteApp${id}` : 'remoteApp' into a regular expression. Without any fixed characters it would match every name, so it is not used. */
 function namePattern(node: ts.Expression): RegExp | undefined {
   const sources = (expression: ts.Expression): string[] => {
     const value = unwrap(expression);
@@ -355,7 +355,7 @@ function nestedString(node: ts.Expression, key: string): string | undefined {
   return nested && stringValue(nested);
 }
 
-/** 'cart@http://…', `cart@${url}/…`, { external: 'cart@…' }에서 cart를 꺼낸다. */
+/** Extracts cart from 'cart@http://…', `cart@${url}/…` and { external: 'cart@…' }. */
 function remoteName(node: ts.Expression): string | undefined {
   const value = unwrap(node);
   const external = ts.isObjectLiteralExpression(value) ? property(value, 'external') : undefined;

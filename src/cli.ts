@@ -7,7 +7,7 @@ import { gitBase } from './git.ts';
 const { positionals, values } = parseArgs({ allowPositionals: true, options: { base: { type: 'string', default: 'HEAD' }, alias: { type: 'string' }, condition: { type: 'string', multiple: true } } });
 const [dir, remote] = positionals;
 if (!dir || !remote) {
-  console.error('사용법: pnpm check <workspace> <remote> [--base <git ref>] [--alias @mf/{name}] [--condition <customCondition>]');
+  console.error('Usage: pnpm check <workspace> <remote> [--base <git ref>] [--alias @remote/{name}] [--condition <customCondition>]');
   process.exit(2);
 }
 
@@ -17,9 +17,9 @@ const at = ({ file, line, column }: Location) => `${relative(root, file)}:${line
 
 for (const host of report.hosts) {
   const unchecked = host.usages.filter((usage) => !usage.checked);
-  console.log(`${host.name}: ${host.usages.length}곳에서 사용, 호환성 문제 ${host.breakages.length}곳`);
+  console.log(`${host.name}: uses: ${host.usages.length}, compatibility issues: ${host.breakages.length}`);
   for (const breakage of host.breakages) console.log(`  ✗ ${at(breakage)}  ${breakage.message.replaceAll('\n', '\n      ')}`);
-  for (const usage of unchecked) console.log(`  ? ${at(usage)}  '${usage.expose}' 타입 정보가 없어 검사하지 못함`);
+  for (const usage of unchecked) console.log(`  ? ${at(usage)}  '${usage.expose}' could not be checked because it has no type information`);
 }
 for (const warning of report.warnings) console.log(`! ${warning}`);
 process.exitCode = report.hosts.some((host) => host.breakages.length) ? 1 : 0;

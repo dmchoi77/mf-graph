@@ -4,21 +4,21 @@ import { isConfigFile, stackOf, type FederationApp } from './federation.ts';
 import { gitBase } from './git.ts';
 import type { Overlay } from './files.ts';
 
-/** files가 없으면 전체를 다시 검사한다. 파일이 생기거나 없어졌으면 structural을 켠다. */
+/** Without files, everything is checked again. Set structural if files were added or removed. */
 export type Request = { files?: string[]; structural?: boolean };
 export interface AppIndex {
   dir: string;
   name: string;
-  /** UI 라이브러리와 빌드 도구 */
+  /** UI library and build tool */
   stack: string[];
   exposes: string[];
-  /** workspace에 소스가 없는 remote인지 */
+  /** Whether this is a remote with no source in the workspace */
   isExternal: boolean;
-  /** 정적으로 읽지 못한 remotes와 exposes 설정 */
+  /** Entries of remotes and exposes in the config that could not be read statically */
   unreadable: string[];
   remotes: { alias: string; dir: string }[];
 }
-/** detail은 git이나 TypeScript가 남긴 문구라 번역하지 않는다. */
+/** detail comes from git or TypeScript, so it is not translated. */
 export interface Problem {
   kind: 'git' | 'check';
   detail: string;
@@ -33,9 +33,9 @@ const checker = new Checker(root, settings ? (JSON.parse(settings) as CheckerSet
 const send = (message: Response) => process.send!(message);
 
 let apps: FederationApp[] = [];
-/** 검사할 remote 폴더 */
+/** Folders of the remotes to check */
 const pending = new Set<string>();
-/** 사용처를 한 번이라도 보낸 remote 폴더 */
+/** Folders of the remotes whose uses have been sent at least once */
 const shown = new Set<string>();
 const failures = new Map<string, Problem>();
 let running = false;
@@ -46,7 +46,7 @@ const remotes = () => apps.filter((app) => app.exposes.size || app.isExternal);
 const contains = (remote: FederationApp, file: string) => {
   const sources = checker.sourcesOf(remote.dir);
   if (inside(remote.dir, file) || sources?.has(file)) return true;
-  // 아직 remote가 쓰는 파일을 모르면, 어느 앱에도 속하지 않는 공용 파일과 이 remote가 쓰는 다른 remote의 파일은 관련 있다고 본다.
+  // Until the files a remote uses are known, treat shared files outside every app and files of the other remotes it uses as related.
   if (sources) return false;
   const nested = nestedRemotes(remote, apps);
   return apps.every((app) => nested.has(app) || !inside(app.dir, file));
@@ -85,22 +85,22 @@ async function run() {
   if (running) return;
   running = true;
   send({ type: 'state', busy: pending.size > 0, problems: [...failures.values()] });
-  // 타입 검사보다 훨씬 빨리 찾는 사용처부터 모두 보낸다.
+  // Send all uses first, since finding them is much faster than type checking.
   for (const dir of pending) {
     if (shown.has(dir)) continue;
     shown.add(dir);
     baseOverlay ??= base();
     check(dir, new Map());
-    if (!baseOverlay.size) pending.delete(dir); // 바뀐 것이 없어 이미 최종 결과다.
+    if (!baseOverlay.size) pending.delete(dir); // Nothing changed, so this is already the final result.
   }
   while (pending.size) {
     const against = (baseOverlay ??= base());
-    // 직접 고친 remote의 결과를 가장 먼저 보여준다.
+    // Show the result of a remote that was edited directly first.
     const edited = [...pending].find((dir) => [...against.keys()].some((file) => inside(dir, file)));
     const dir = edited ?? pending.values().next().value!;
     pending.delete(dir);
     check(dir, against);
-    // 그사이 들어온 요청을 먼저 받아 같은 검사를 합친다.
+    // Receive requests that arrived in the meantime first, so that identical checks are merged.
     await new Promise((resolve) => setImmediate(resolve));
   }
   running = false;

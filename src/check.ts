@@ -15,12 +15,12 @@ export interface Location {
 export interface Usage extends Location {
   expose: string;
   /**
-   * false면 사용처의 타입이 any/unknown이거나 expose의 타입을 만들 수 없어 검사하지 못한다.
-   * 타입 검사를 생략했으면 undefined.
+   * When false, the use cannot be checked: it is typed any/unknown, or the types of the expose could not be generated.
+   * undefined if type checking was skipped.
    */
   checked?: boolean;
 }
-/** 깨진 원인. other의 name은 TypeScript 문구 그대로다. */
+/** Why something broke. For other, name is the TypeScript message as is. */
 export interface Cause {
   kind: 'property' | 'required' | 'export' | 'expose' | 'other';
   name: string;
@@ -38,48 +38,48 @@ export interface HostReport {
 export interface Report {
   remote: string;
   dir: string;
-  /** source는 실제 파일, changed는 base와 공개 타입이 달라졌는지 */
+  /** source is the actual file; changed tells whether the public types differ from the base */
   exposes: { key: string; source: string; changed: boolean }[];
   hosts: HostReport[];
-  /** 이 remote의 공개 타입을 직접 고치지 않았는데 여기서 쓰는 다른 remote가 바뀌었으면, 그 remote의 폴더 */
+  /** Folders of the other remotes used here that changed, when the public types of this remote were not edited directly */
   causedBy?: string[];
-  /** 검사 범위에서 빠진 것과 그 이유 */
+  /** What was left out of the check, and why */
   warnings: string[];
 }
 export interface CheckOptions {
   current?: Overlay;
-  /** 이미 찾은 앱 목록. 없으면 workspace를 탐색한다. */
+  /** Apps that were already found. If omitted, the workspace is searched. */
   apps?: FederationApp[];
-  /** remote의 공개 타입이 base와 같으면 host의 타입 검사를 생략한다. */
+  /** Skip type-checking the hosts when the public types of the remote are the same as at the base. */
   skipUnchanged?: boolean;
 }
 export interface CheckerSettings {
-  /** host가 remote를 import하는 형식. 예: '@mf/{name}'. 없으면 host의 import에서 추론한다. */
+  /** How hosts import remotes, e.g. '@remote/{name}'. If omitted, it is inferred from the imports in the hosts. */
   remoteAlias?: string;
-  /** tsconfig에 더할 customConditions. 없으면 workspace 패키지의 exports에서 추론한다. */
+  /** customConditions to add to the tsconfig. If omitted, they are inferred from the exports of workspace packages. */
   customConditions?: readonly string[];
 }
 
-/** 이보다 많이 쓰고 있으면 다른 remote의 이전 결과를 버린다. 큰 remote는 혼자 힙의 절반 이상을 쓴다. */
+/** Above this heap usage, drop the previous results of other remotes. A large remote alone takes more than half of the heap. */
 const MEMORY_LIMIT = getHeapStatistics().heap_size_limit / 4;
 
 interface HostContracts {
   contract: Contract;
-  /** 공개 타입이 base와 같으면 undefined */
+  /** undefined if the public types are the same as at the base */
   baseContract: Contract | undefined;
-  /** 공개 타입이 바뀐 expose */
+  /** Exposes whose public types changed */
   changed: Set<string>;
-  /** base에는 있었지만 없어진 expose */
+  /** Exposes that existed at the base but are gone */
   removed: Set<string>;
 }
-/** tsconfig 하나로 묶인 host 소스 */
+/** Host sources that share one tsconfig */
 interface HostScan {
   config: ts.ParsedCommandLine;
-  /** 소스 파일 → import와 loadRemote에 쓴 모듈 이름 */
+  /** Source file → module names used in imports and loadRemote */
   specifiers: Map<string, string[]>;
-  /** Nuxt가 remote 컴포넌트로 바꿀 수 있는 템플릿 태그 */
+  /** Template tags that Nuxt may turn into remote components */
   tags: Tag[];
-  /** 전역 타입을 선언할 수 있어 항상 프로그램에 넣는 파일 */
+  /** Files that are always part of the program because they may declare global types */
   globals: string[];
 }
 interface Tag extends Location {
@@ -93,7 +93,7 @@ interface ScannedFile {
 }
 interface HostState {
   cache: SourceCache;
-  /** 바뀐 타입을 다시 내보내 추가로 검사하게 된 파일. 다음 검사에서도 프로그램에 남겨 재사용한다. */
+  /** Files checked additionally because they re-export changed types. They stay in the program so that the next check can reuse it. */
   extraRoots: Set<string>;
   current: ProgramSlot;
   base: ProgramSlot;
@@ -103,7 +103,7 @@ export function checkRemote(root: string, remote: string, base: Overlay, current
   return new Checker(root, settings).check(remote, base, { current });
 }
 
-/** 이전 검사 결과를 재사용하는 검사기. */
+/** A checker that reuses the results of previous checks. */
 export class Checker {
   readonly root: string;
   readonly settings: CheckerSettings;
@@ -111,10 +111,10 @@ export class Checker {
   #generation = 0;
   #configs = new Map<string, ts.ParsedCommandLine[]>();
   #remoteStates = new Map<string, RemoteState>();
-  /** remote 폴더 → host 설정 → 상태 */
+  /** Remote folder → host config → state */
   #hostStates = new Map<string, Map<string, HostState>>();
   #scannedFiles = new Map<string, ScannedFile>();
-  /** 같은 apps로 여러 remote를 검사할 때 host를 한 번만 훑는다. */
+  /** Scans each host only once when several remotes are checked with the same apps. */
   #scans = new WeakMap<FederationApp, HostScan[]>();
   #sources = new Map<string, Set<string>>();
 
@@ -123,7 +123,7 @@ export class Checker {
     this.settings = settings;
   }
 
-  /** sameFiles는 파일이 생기거나 없어지지 않았고 번들러·TypeScript 설정도 그대로일 때만 쓴다. */
+  /** Use sameFiles only when no file was added or removed and the bundler and TypeScript configs are unchanged. */
   apps(current: Overlay = new Map(), sameFiles = false): FederationApp[] {
     const sys = overlaySystem(current);
     if (!this.#entries || !sameFiles) {
@@ -140,10 +140,10 @@ export class Checker {
     return [...apps, ...externalRemotes(apps, this.root)];
   }
 
-  /** 설정에 적힌 것과 다른 import 형식을 host에서 찾는다. remote 이름이 들어 있고 실제 파일이나 패키지가 아닌 것이 remote다. */
+  /** Finds import patterns in the host that differ from its config. A specifier that contains a remote name and is not an actual file or package is a remote. */
   #inferRemotes(app: FederationApp, apps: readonly FederationApp[], sys: FileSystem) {
     const others = apps.filter((other) => other !== app);
-    // 만들어 쓰는 이름은 비슷한 경로와 헷갈릴 수 있어, 설정을 다 읽지 못한 host에서만 찾는다.
+    // Computed names are easy to confuse with similar paths, so look for them only in hosts whose config could not be fully read.
     const isPartial = app.unreadableRemotes.length > 0;
     const names = new Map<string, string | undefined>();
     const nameOf = (part: string) => {
@@ -165,7 +165,7 @@ export class Checker {
           if (app.remotes.has(alias) || local.has(alias)) continue;
           found.set(alias, nameOf(parts[index]!)!);
           const target = ts.resolveModuleName(specifier, file, config.options, sys).resolvedModule;
-          // 내려받은 remote 타입(@mf-types)은 .d.ts로 해석된다.
+          // Downloaded remote types (@mf-types) resolve to .d.ts.
           const isLocal = target ? target.isExternalLibraryImport || !/\.d\.[cm]?ts$/.test(target.resolvedFileName) : findPackage(alias, app, sys);
           if (isLocal) local.add(alias);
         }
@@ -184,23 +184,23 @@ export class Checker {
     return [...nested].map(([app, remotes]) => ({ app, remotes, options: attempt(() => configOf(app, this.#configsOf(app, sys), sys).options) }));
   }
 
-  /** 마지막 검사에서 remote를 이루던 파일 */
+  /** Files that made up the remote in the last check */
   sourcesOf(remoteDir: string): ReadonlySet<string> | undefined {
     return this.#sources.get(remoteDir);
   }
 
-  /** base 시점의 remote에서는 괜찮았지만 지금의 remote에서 깨지는 host 코드를 찾는다. remote는 이름 또는 폴더. */
+  /** Finds host code that was fine with the remote at the base but breaks with the remote as it is now. remote is a name or a folder. */
   check(remoteId: string, base: Overlay, { current = new Map(), apps = this.apps(current), skipUnchanged = false }: CheckOptions = {}): Report {
     const baseSys = overlaySystem(base);
     const sys = overlaySystem(current);
     const remote = apps.find((app) => app.dir === remoteId) ?? apps.find((app) => app.name === remoteId);
-    if (!remote) throw new Error(`remote '${remoteId}'을 찾지 못했습니다. 발견한 앱: ${apps.map((app) => app.name).join(', ')}`);
+    if (!remote) throw new Error(`Remote '${remoteId}' was not found. Apps found: ${apps.map((app) => app.name).join(', ')}`);
     const hosts = hostsOf(remote, apps);
 
     const warnings: string[] = [];
     for (const app of [remote, ...hosts.map(({ app }) => app)]) {
-      if (app.nameGuessed) warnings.push(`${app.name}: 설정의 name을 읽지 못해 폴더 이름을 사용함`);
-      for (const text of [...app.unreadable, ...app.unreadableRemotes]) warnings.push(`${app.name}: 설정을 정적으로 읽지 못함: ${text}`);
+      if (app.nameGuessed) warnings.push(`${app.name}: could not read name in the config, using the folder name`);
+      for (const text of [...app.unreadable, ...app.unreadableRemotes]) warnings.push(`${app.name}: could not read the config statically: ${text}`);
     }
     const exposes = (isChanged: (key: string) => boolean) =>
       [...remote.exposes.keys()].flatMap((key) => {
@@ -247,7 +247,7 @@ export class Checker {
     const outside = owners.has(undefined);
     const contract = program.contract(outside);
     const baseContract = baseProgram?.contract(outside);
-    for (const key of contract.untyped) warnings.push(`${remote.name}/${key}: 타입을 만들 수 없어 검사하지 않음`);
+    for (const key of contract.untyped) warnings.push(`${remote.name}/${key}: not checked because its types could not be generated`);
 
     const removed = baseRemote ? removedExposes(baseRemote, baseSys, remote, sys) : new Set<string>();
     const isChanged = baseContract && !sameContract(baseContract, contract)
@@ -255,7 +255,7 @@ export class Checker {
       : () => false;
     const changed = new Set([...contract.entries.keys()].filter(isChanged));
     const nothingToCheck = !changed.size && !removed.size;
-    // 이 remote의 파일을 고쳤어도 그 파일의 공개 타입이 그대로면 원인은 여기서 쓰는 다른 remote다.
+    // Even if files of this remote were edited, the cause is another remote used here when their public types stayed the same.
     const isOwn = removed.size > 0 || outside || reached.some((file) => ownerOf(file) === remote && baseContract?.files.get(file + VIRTUAL_SUFFIX) !== contract.files.get(file + VIRTUAL_SUFFIX));
     const causedBy = changed.size && !isOwn ? [...owners].flatMap((app) => (app && app !== remote ? [app.dir] : [])) : [];
     return {
@@ -266,7 +266,7 @@ export class Checker {
     };
   }
 
-  /** contracts가 없으면 타입 검사 없이 사용처만 찾는다. */
+  /** Without contracts, only finds uses and does no type checking. */
   #checkHost(
     app: FederationApp,
     aliases: string[],
@@ -285,7 +285,7 @@ export class Checker {
       const tags = findTags(scan, app, aliases, [...remote.exposes.keys(), ...(contracts?.removed ?? [])]);
       report.usages.push(...tags);
       for (const { expose, checked: _, ...location } of [...usages, ...tags]) {
-        if (contracts?.removed.has(expose)) report.breakages.push({ ...location, message: `${remote.name}이(가) 더 이상 '${expose}'을(를) expose하지 않습니다.`, cause: { kind: 'expose', name: expose || remote.name } });
+        if (contracts?.removed.has(expose)) report.breakages.push({ ...location, message: `${remote.name} no longer exposes '${expose}'.`, cause: { kind: 'expose', name: expose || remote.name } });
       }
       if (!contracts || !usages.length) {
         report.usages.push(...usages);
@@ -304,7 +304,7 @@ export class Checker {
       report.usages.push(...findUsages(sources, aliases, remote.name, { program: view.program, contract }));
       if (!baseContract) continue;
 
-      // 바뀐 expose를 쓰는 파일에서 시작해, 바뀐 타입을 다시 내보내는 파일이 있으면 그 파일을 쓰는 곳으로 넓힌다.
+      // Start from the files that use a changed expose, and when a file re-exports the changed types, widen to the files that use it.
       const visited = new Set<string>();
       const affected = new Set<string>();
       let importers: Map<string, string[]> | undefined;
@@ -324,7 +324,7 @@ export class Checker {
           const errors = typeErrors(view.program.getSemanticDiagnostics(source), aliases);
           const existing = new Set(errors.length ? typeErrors(baseView.program.getSemanticDiagnostics(baseSource), aliases).map(({ start }) => start) : []);
           if (existing.size) {
-            warnings.push(`${app.name}: 원래 있던 타입 오류 ${existing.size}개가 새로 깨진 곳을 가릴 수 있음: ${sourcePath(file).slice(app.dir.length + 1)}`);
+            warnings.push(`${app.name}: existing type errors (${existing.size}) may hide new breakages: ${sourcePath(file).slice(app.dir.length + 1)}`);
           }
           for (const error of errors) {
             const specifier = source.text.slice(error.start + 1, error.start + error.length - 1);
@@ -351,7 +351,7 @@ export class Checker {
         round = [...next];
       }
     }
-    if (missing.size) warnings.push(`${app.name}: 찾지 못한 모듈을 거친 사용처는 놓칠 수 있음: ${[...missing].join(', ')}`);
+    if (missing.size) warnings.push(`${app.name}: uses that go through modules that could not be found may be missed: ${[...missing].join(', ')}`);
     const real = <T extends Location>(place: T): T => ({ ...place, file: sourcePath(place.file) });
     return { ...report, usages: report.usages.map(real), breakages: report.breakages.map(real) };
   }
@@ -393,7 +393,7 @@ export class Checker {
   }
 }
 
-/** 템플릿의 <RemoteButton>, <remote-button>, <LazyRemoteButton> */
+/** <RemoteButton>, <remote-button> and <LazyRemoteButton> in templates */
 function remoteTags(file: string, text: string): Tag[] {
   const template = text.replace(/<!--[\s\S]*?-->|<(script|style)\b[\s\S]*?<\/\1>/g, (part) => part.replace(/[^\r\n]/g, ' '));
   return [...template.matchAll(/<(?:lazy-?)?(remote[\w-]+)/gi)].map(({ index, 1: name }) => {
@@ -404,7 +404,7 @@ function remoteTags(file: string, text: string): Tag[] {
 
 const tagKey = (name: string) => name.replace(/[^a-z0-9]/gi, '').toLowerCase();
 
-/** Nuxt는 remote가 하나면 <Remote{expose}>, 여럿이면 <Remote{alias}{expose}>로 등록한다. 태그의 props는 검사하지 않는다. */
+/** Nuxt registers <Remote{expose}> for a single remote and <Remote{alias}{expose}> for several. Props on the tags are not checked. */
 function findTags(scan: HostScan, app: FederationApp, aliases: string[], exposes: string[]): Usage[] {
   const names = new Map<string, string>();
   for (const alias of aliases) {
@@ -416,7 +416,7 @@ function findTags(scan: HostScan, app: FederationApp, aliases: string[], exposes
   return scan.tags.flatMap(({ name, ...location }) => (names.has(name) ? [{ ...location, expose: names.get(name)!, checked: false }] : []));
 }
 
-/** 파일 → 그 파일을 직접 import하는 같은 앱의 파일 */
+/** File → files of the same app that import it directly */
 function importersOf(scan: HostScan, resolve: (specifier: string, file: string) => string | undefined): Map<string, string[]> {
   const importers = new Map<string, string[]>();
   for (const [file, specifiers] of scan.specifiers) {
@@ -428,7 +428,7 @@ function importersOf(scan: HostScan, resolve: (specifier: string, file: string) 
   return importers;
 }
 
-/** remote를 쓰는 앱과 그 alias. 같은 이름의 remote가 여럿이면 폴더가 가장 가까운 것과 연결한다. */
+/** Apps that use the remote, and their aliases for it. If several remotes share a name, the one in the closest folder is used. */
 export function hostsOf(remote: FederationApp, apps: readonly FederationApp[]): { app: FederationApp; aliases: string[] }[] {
   const namesakes = apps.filter((app) => app.name === remote.name && app.exposes.size);
   return apps.flatMap((app) => {
@@ -439,7 +439,7 @@ export function hostsOf(remote: FederationApp, apps: readonly FederationApp[]): 
   });
 }
 
-/** remote 자신과, 직접 또는 다른 remote를 거쳐 쓰는 remote. 값은 각 앱이 import에 쓰는 alias → remote다. */
+/** The remote itself and the remotes it uses, directly or through other remotes. The value maps the alias each app imports to the remote. */
 export function nestedRemotes(remote: FederationApp, apps: readonly FederationApp[]): Map<FederationApp, Map<string, FederationApp>> {
   const found = new Map([[remote, new Map<string, FederationApp>()]]);
   for (const [host, remotes] of found) {
@@ -466,7 +466,7 @@ function getOrCreate<K, V>(map: Map<K, V>, key: K, create: () => V): V {
   return value;
 }
 
-/** base 시점에는 tsconfig나 소스가 없었을 수 있다. */
+/** The tsconfig or the sources may not have existed at the base. */
 function attempt<T>(run: () => T): T | undefined {
   try {
     return run();
@@ -487,7 +487,7 @@ function removedExposes(before: FederationApp, beforeSys: ts.System, after: Fede
   return removed;
 }
 
-/** 이전 프로그램을 재사용해 contract 기준의 host 프로그램을 만든다. */
+/** Creates the host program against the contract, reusing the previous program. */
 function updateProgram(
   slot: ProgramSlot,
   state: HostState,
@@ -529,8 +529,8 @@ function updateProgram(
 }
 
 /**
- * remote import 바로 위의 @ts-ignore는 타입 파일이 없을 때를 위한 것이 많은데, 실제 불일치까지 숨긴다.
- * 위치를 유지한 채 무력화한다. 원래 있던 오류는 base와 비교할 때 걸러진다.
+ * An @ts-ignore right above a remote import is often there for missing type files, but it also hides real mismatches.
+ * Disable it without moving anything. Errors that already existed are filtered out by the comparison with the base.
  */
 function enableRemoteErrors(text: string, aliases: string[]): string {
   if (!text.includes('@ts-')) return text;
@@ -544,7 +544,7 @@ function enableRemoteErrors(text: string, aliases: string[]): string {
   return lines.join('\n');
 }
 
-/** 타입 오류. remote 모듈을 못 찾는 오류는 removed로 따로 다루므로 뺀다. */
+/** Type errors, except for remote modules that cannot be found: those are handled separately as removed. */
 function typeErrors(diagnostics: readonly ts.Diagnostic[], aliases: string[]): ts.DiagnosticWithLocation[] {
   return diagnostics.filter((error): error is ts.DiagnosticWithLocation => {
     if (error.category !== ts.DiagnosticCategory.Error || !error.file || error.start === undefined) return false;
@@ -553,7 +553,7 @@ function typeErrors(diagnostics: readonly ts.Diagnostic[], aliases: string[]): t
   });
 }
 
-/** 여러 단계로 된 오류에서 알아보기 쉬운 원인을 찾는다. 없으면 가장 구체적인 TypeScript 문구를 쓴다. */
+/** Finds the most understandable cause in a nested error, or else uses the most specific TypeScript message. */
 function causeOf({ messageText, code }: ts.Diagnostic): Cause {
   const flatten = (chain: ts.DiagnosticMessageChain): ts.DiagnosticMessageChain[] => [chain, ...(chain.next ?? []).flatMap(flatten)];
   const chains = typeof messageText === 'string' ? [{ messageText, code }] : flatten(messageText);
@@ -570,7 +570,7 @@ function causeOf({ messageText, code }: ts.Diagnostic): Cause {
   return { kind: 'other', name: last };
 }
 
-/** types를 주면 각 사용처가 실제로 타입 검사되는지도 판단한다. */
+/** With types, also determines whether each use is actually type-checked. */
 function findUsages(
   sources: readonly ts.SourceFile[],
   aliases: string[],
@@ -618,7 +618,7 @@ function loadRemoteCall(node: ts.StringLiteralLike): ts.CallExpression | undefin
   return ts.isIdentifier(callee) && callee.text === 'loadRemote' ? call : undefined;
 }
 
-/** Promise<T>의 T가 any/unknown이면 타입 검사가 의미 없다. */
+/** If T in Promise<T> is any/unknown, type checking is meaningless. */
 function isTyped(promise: ts.Type): boolean {
   const [value] = (promise as ts.TypeReference).typeArguments ?? promise.aliasTypeArguments ?? [];
   return !!value && !(value.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown));

@@ -10,7 +10,7 @@ import { findEntries, loadApps, stackOf } from '../src/federation.ts';
 const project = join(import.meta.dirname, '..');
 type Files = Record<string, string>;
 
-/** shop 예제에서 admin을 빼고 module-federation.config.ts를 files로 바꾼 임시 workspace */
+/** A temporary workspace: the shop example without admin, and with files in place of module-federation.config.ts */
 function workspace(t: TestContext, files: Files): string {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'mf-bundler-')));
   t.after(() => rmSync(root, { recursive: true }));
@@ -38,13 +38,13 @@ const button = (prop: string) => `export default ({ ${prop} }: { ${prop}: string
 const exposes = `{ './Button': './src/Button', './useCart': './src/useCart.ts', './formatPrice': './src/formatPrice.ts' }`;
 
 const configs: Record<string, Files> = {
-  'webpack: 설정에 직접 작성': {
+  'webpack: written directly in the config': {
     'cart/webpack.config.js': `const { container } = require('webpack');
       module.exports = { plugins: [new container.ModuleFederationPlugin({ name: 'cart', exposes: ${exposes} })] };`,
     'shell/webpack.config.js': `const { ModuleFederationPlugin } = require('webpack').container;
       module.exports = (env) => ({ plugins: [new ModuleFederationPlugin({ name: 'shell', remotes: { cart: 'cart@[cartUrl]/remoteEntry.js' } })] });`,
   },
-  'webpack: 하위 폴더에서 다른 파일을 require': {
+  'webpack: requires another file from a subfolder': {
     'cart/package.json': '{}',
     'cart/config/webpack.prod.js': `const mf = require('./module-federation'); module.exports = { plugins: [mf.client] };`,
     'cart/config/module-federation.js': `module.exports = { client: new ModuleFederationPlugin({ name: 'cart', exposes: ${exposes} }) };`,
@@ -61,11 +61,11 @@ const configs: Record<string, Files> = {
     'cart/rsbuild.config.ts': `export default defineConfig({ plugins: [pluginModuleFederation({ name: 'cart', exposes: ${exposes} })] });`,
     'shell/rsbuild.config.ts': `export default defineConfig({ moduleFederation: { options: { name: 'shell', remotes: { cart: 'cart@http://x/mf-manifest.json' } } } });`,
   },
-  'vite: 공식 템플릿처럼 references만 있는 tsconfig': {
+  'vite: tsconfig with only references, as in the official template': {
     'cart/vite.config.ts': `export default defineConfig(({ mode }) => { return { plugins: [federation({ name: 'cart', exposes: ${exposes} })] }; });`,
     'shell/vite.config.ts': `export default defineConfig({ plugins: [federation({ name: 'shell', remotes: { cart: { type: 'module', name: 'cart', entry: 'http://x/remoteEntry.js' } } })] });`,
   },
-  'vite: 이름 없이 URL만 적은 remote': {
+  'vite: remote given as a URL without a name': {
     'cart/vite.config.ts': `export default { plugins: [federation({ name: 'cart', exposes: ${exposes} })] };`,
     'shell/vite.config.ts': `export default { plugins: [federation({ name: 'shell', remotes: { cart: 'http://x/assets/remoteEntry.js' } })] };`,
   },
@@ -90,7 +90,7 @@ for (const [name, files] of Object.entries(configs)) {
   });
 }
 
-test('tsconfig가 없는 JS 앱은 expose 삭제만 잡고, prop 변경은 미검사로 표시한다', (t) => {
+test('in a JS app without a tsconfig, finds only removed exposes and marks prop changes as unchecked', (t) => {
   const webpack = (options: string) => `module.exports = { plugins: [new ModuleFederationPlugin(${options})] };`;
   const root = workspace(t, {
     'jscart/package.json': '{}',
@@ -108,7 +108,7 @@ test('tsconfig가 없는 JS 앱은 expose 삭제만 잡고, prop 변경은 미�
   assert.deepEqual(removed.breakages.map(({ line }) => line), [1]);
 });
 
-test('expose 경로를 읽지 못하면 삭제로 보지 않고, path.resolve는 읽는다', (t) => {
+test('does not treat an unreadable expose path as removed, and reads path.resolve', (t) => {
   const config = (target: string) => `module.exports = { plugins: [new ModuleFederationPlugin({ name: 'cart', exposes: { './Button': ${target} } })] };`;
   const root = workspace(t, {
     'cart/webpack.config.js': config(`path.resolve(__dirname, 'src/Button')`),
@@ -120,7 +120,7 @@ test('expose 경로를 읽지 못하면 삭제로 보지 않고, path.resolve는
   assert.ok(unreadable.report.warnings.some((warning) => warning.startsWith('cart/Button')));
 });
 
-test('remote 이름이 들어간 로컬 경로와 실제 패키지는 remote로 추론하지 않는다', (t) => {
+test('does not infer local paths and actual packages that contain a remote name as remotes', (t) => {
   const root = workspace(t, {
     'cart/webpack.config.js': `module.exports = { plugins: [new ModuleFederationPlugin({ name: 'cart', exposes: ${exposes} })] };`,
     'shell/webpack.config.js': `module.exports = { plugins: [new ModuleFederationPlugin({ name: 'shell', remotes: getRemotes() })] };`,
@@ -138,7 +138,7 @@ test('remote 이름이 들어간 로컬 경로와 실제 패키지는 remote로 
   assert.deepEqual(report.hosts.flatMap(({ usages }) => usages).filter(({ file }) => file.endsWith('remotes.ts')).length, 1);
 });
 
-test('remote 이름을 코드로 만들어도 host의 import와 잇는다', (t) => {
+test('links remotes with computed names to the imports in hosts', (t) => {
   const remote = (name: string) => `const id = process.env.ID; const name = ${name};\nexport default { plugins: [federation({ name, exposes: ${exposes} })] };`;
   const host = (remotes: string) => `export default { plugins: [federation({ name: 'shell', remotes: ${remotes} })] };`;
   const root = workspace(t, {
@@ -155,15 +155,15 @@ test('remote 이름을 코드로 만들어도 host의 import와 잇는다', (t) 
   const inferred = broken(root, edit);
   assert.ok(inferred.places.includes('shell/src/use.ts:1'));
   assert.equal(uses(inferred.report), 2);
-  // 목록을 직접 적은 host도 같은 remote로 잇는다.
+  // A host that lists its remotes directly is linked to the same remote.
   const listed = broken(root, { ...edit, 'shell/vite.config.ts': host("{ cart01: { name: 'cart01', entry: 'x' } }") });
   assert.ok(listed.places.includes('shell/src/use.ts:1'));
   assert.equal(uses(listed.report), 1);
-  // 고정된 글자가 없는 이름은 아무 import에나 맞으므로 잇지 않는다.
+  // A name without any fixed characters matches every import, so it is not linked.
   assert.deepEqual(broken(root, { ...edit, 'cart/vite.config.ts': remote('`${id}`') }).places, []);
 });
 
-test('workspace 패키지는 빌드 결과물 대신 소스의 타입으로 검사한다', (t) => {
+test('checks workspace packages against the types of their source instead of their build output', (t) => {
   const root = workspace(t, {
     'cart/webpack.config.js': `module.exports = { plugins: [new ModuleFederationPlugin({ name: 'cart', exposes: ${exposes} })] };`,
     'shell/webpack.config.js': `module.exports = { plugins: [new ModuleFederationPlugin({ name: 'shell', remotes: { cart: 'cart@http://x/r.js' } })] };`,
@@ -178,17 +178,17 @@ test('workspace 패키지는 빌드 결과물 대신 소스의 타입으로 검�
   assert.deepEqual(broken(root, { 'packages/ui/src/index.ts': `export interface Props { text: string }` }).places, ['shell/src/Header.tsx:3']);
 });
 
-test('펼쳐 넣은 exposes와 remotes를 읽고, 읽지 못한 부분만 알린다', (t) => {
+test('reads spread exposes and remotes, and reports only the parts it could not read', (t) => {
   const root = workspace(t, {
     'cart/webpack.config.js': `const shared = ${exposes};\nmodule.exports = { plugins: [new ModuleFederationPlugin({ name: 'cart', exposes: { ...shared } })] };`,
     'shell/webpack.config.js': `const remotes = { cart: 'cart@http://x/r.js' };\nmodule.exports = { plugins: [new ModuleFederationPlugin({ name: 'shell', remotes: { ...remotes, ...getRemotes() } })] };`,
   });
   const { places, report } = broken(root, { 'cart/src/Button.tsx': button('text') });
   assert.deepEqual(places, ['shell/src/Header.tsx:3']);
-  assert.deepEqual(report.warnings.filter((warning) => warning.includes('정적으로')), ['shell: 설정을 정적으로 읽지 못함: getRemotes()']);
+  assert.deepEqual(report.warnings.filter((warning) => warning.includes('statically')), ['shell: could not read the config statically: getRemotes()']);
 });
 
-test('컴포넌트 파일의 스크립트에서 사용처와 깨진 곳을 찾는다', (t) => {
+test('finds uses and breakages in the scripts of component files', (t) => {
   const root = workspace(t, {
     'cart/vite.config.ts': `export default { plugins: [federation({ name: 'cart', exposes: ${exposes} })] };`,
     'shell/astro.config.mjs': `export default { integrations: [moduleFederation({ name: 'shell', remotes: { cart: 'cart@http://x/r.js' } })] };`,
@@ -200,11 +200,11 @@ test('컴포넌트 파일의 스크립트에서 사용처와 깨진 곳을 찾�
   const { places, report } = broken(root, { 'cart/src/formatPrice.ts': 'export const formatPrice = (value: string) => value;' });
   const inComponents = (files: { file: string; line: number }[]) => files.map(({ file, line }) => `${relative(root, file)}:${line}`).filter((place) => /\.(vue|svelte|astro|gts):/.test(place)).sort();
   assert.deepEqual(inComponents(report.hosts[0]!.usages), ['shell/src/App.svelte:2', 'shell/src/App.vue:6', 'shell/src/app.gts:1', 'shell/src/page.astro:2']);
-  // .astro의 호출은 템플릿에 있어 검사하지 않는다.
+  // Calls in .astro are in the template, so they are not checked.
   assert.deepEqual(places.filter((place) => !/\.tsx?:/.test(place)), ['shell/src/App.svelte:2', 'shell/src/App.vue:7', 'shell/src/app.gts:2']);
 });
 
-test('Nuxt의 exposedDir과 템플릿 태그를 읽고, 지운 컴포넌트를 쓰는 곳을 찾는다', (t) => {
+test('reads exposedDir and template tags in Nuxt, and finds uses of a deleted component', (t) => {
   const nuxt = (options: string) => `export default defineNuxtConfig({ pwa: { srcDir: 'sw' }, modules: ['@module-federation/nuxt'], moduleFederation: ${options} });`;
   const component = '<template><b /></template>';
   const root = workspace(t, {
@@ -213,12 +213,12 @@ test('Nuxt의 exposedDir과 템플릿 태그를 읽고, 지운 컴포넌트를 �
     'cart/app/components/exposed/product-card.vue': component,
     'cart/app/components/exposed/nested/Total.client.vue': component,
     'cart/app/components/Private.vue': component,
-    // Nuxt 3 구조이고, 이름을 적지 않아 기본값인 remote가 된다.
+    // Uses the Nuxt 3 structure and has no name, so it gets the default, remote.
     'legacy/package.json': '{}',
     'legacy/nuxt.config.ts': nuxt("{ exposedDir: '@/components/shared', config: {} }"),
     'legacy/app/router.options.ts': 'export default {};',
     'legacy/components/shared/Badge.vue': component,
-    // .nuxt를 만들지 않은 상태
+    // .nuxt has not been generated
     'shell/tsconfig.json': '{ "files": [], "references": [{ "path": "./.nuxt/tsconfig.app.json" }] }',
     'shell/nuxt.config.ts': nuxt("{ config: { name: 'shell', remotes: { cart: { name: 'cart', entry: 'x' } } } }"),
     'shell/app/app.vue': `<script setup lang="ts">
@@ -244,13 +244,13 @@ const text = formatPrice(1) + '<RemoteTotal />';
   assert.ok(places.includes('shell/app/app.vue:3'));
   assert.deepEqual(inVue(report), [[2, 29, 'formatPrice', true], [7, 3, 'ProductCard', false], [8, 29, 'Total', false], [8, 6, 'ProductCard', false]]);
 
-  // 지운 파일은 base에만 남는다.
+  // The deleted file is only in the base.
   rmSync(join(root, 'cart/app/components/exposed/product-card.vue'));
   const base = new Map([[join(root, 'cart/app/components/exposed/product-card.vue'), component]]);
   const removed = checkRemote(root, 'cart', base).hosts.flatMap(({ breakages }) => breakages).filter(({ cause }) => cause.name === 'ProductCard');
   assert.deepEqual(removed.map(({ line, cause }) => [line, cause.kind]), [[7, 'expose'], [8, 'expose']]);
 
-  // remote가 둘이면 태그에 remote 이름이 들어간다. 이 저장소에 없는 remote는 remoteComponents로 안다.
+  // With two remotes, tags include the remote name. A remote outside this repository is known from remoteComponents.
   write(root, {
     'shell/nuxt.config.ts': nuxt("{ remoteComponents: { 'pay-ment': ['Form'] }, config: { name: 'shell', remotes: { cart: 'cart@http://x/r.js', 'pay-ment': 'pay@http://x/r.js' } } }"),
     'shell/app/app.vue': '<template><RemoteTotal /><RemoteCartTotal /><RemotePayMentForm /></template>',
@@ -259,12 +259,12 @@ const text = formatPrice(1) + '<RemoteTotal />';
   assert.deepEqual(inVue(checkRemote(root, 'pay', new Map())), [[1, 45, 'Form', false]]);
 });
 
-test('remote가 다시 내보낸 다른 remote의 타입이 바뀌면 host까지 찾는다', (t) => {
+test('follows a changed type to the host when a remote re-exports it from another remote', (t) => {
   const config = (name: string, exposes: string, remotes: string) => `export default { plugins: [federation({ name: '${name}', exposes: ${exposes}, remotes: ${remotes} })] };`;
   const tsconfig = (paths = {}) => JSON.stringify({ compilerOptions: { target: 'es2022', module: 'esnext', moduleResolution: 'bundler', jsx: 'react-jsx', strict: true, paths }, include: ['src'] });
   const theme = (field: string) => `export interface Theme { ${field}: string }`;
   const root = workspace(t, {
-    // shell → cart → ui → theme, 그리고 ui는 cart를 다시 쓴다.
+    // shell → cart → ui → theme, and ui uses cart again.
     'theme/package.json': '{}',
     'theme/tsconfig.json': tsconfig(),
     'theme/vite.config.ts': config('theme', "{ './types': './src/types.ts' }", '{}'),
@@ -277,7 +277,7 @@ test('remote가 다시 내보낸 다른 remote의 타입이 바뀌면 host까지
     'cart/vite.config.ts': config('cart', "{ './Wrapped': './src/Wrapped', './Again': './src/Again', './formatPrice': './src/formatPrice.ts' }", "{ ui: 'ui@x' }"),
     'cart/src/Wrapped.tsx': `import Button from 'ui/Button';\nexport default (props: { title: string }) => <Button label={props.title} theme={{ color: '' }} />;`,
     'cart/src/Again.ts': `export { default } from 'ui/Button';`,
-    // 내려받은 타입 대신 넣어 둔 선언이 실제 타입을 가리지 않아야 한다.
+    // Declarations that stand in for downloaded types must not hide the actual types.
     'cart/src/remotes.d.ts': `declare module 'ui/Button' { const Button: any; export default Button; }`,
     'shell/vite.config.ts': config('shell', '{}', "{ cart: 'cart@x', ui: 'ui@x' }"),
     'shell/src/ui.d.ts': `declare module 'ui/Button' { const Button: any; export default Button; }`,
@@ -289,7 +289,7 @@ test('remote가 다시 내보낸 다른 remote의 타입이 바뀌면 host까지
   assert.deepEqual(ui.places, ['shell/src/Nested.tsx:4']);
   assert.deepEqual(ui.report.causedBy, [join(root, 'ui')]);
   assert.deepEqual(ui.report.exposes.filter(({ changed }) => changed).map(({ key }) => key), ['Again']);
-  // ui에 맞춰 cart 안쪽만 고쳐도 원인은 ui다.
+  // Even if the inside of cart is edited to follow ui, the cause is ui.
   const followed = broken(root, {
     'ui/src/props.ts': `import type { Theme } from 'theme/types';\nexport interface Props { text: string; theme: Theme }`,
     'cart/src/Wrapped.tsx': `import Button from 'ui/Button';\nexport default (props: { title: string }) => <Button text={props.title} theme={{ color: '' }} />;`,
@@ -297,19 +297,19 @@ test('remote가 다시 내보낸 다른 remote의 타입이 바뀌면 host까지
   assert.deepEqual([followed.places, followed.report.causedBy], [['shell/src/Nested.tsx:4'], [join(root, 'ui')]]);
   const nested = broken(root, { 'theme/src/types.ts': theme('tone') });
   assert.deepEqual([nested.places, nested.report.causedBy], [['shell/src/Nested.tsx:4'], [join(root, 'theme')]]);
-  // 공개 타입에 드러나지 않는 변경과 cart 자신의 변경
+  // A change that does not show in the public types, and a change in cart itself
   assert.deepEqual(places({ 'ui/src/Button.tsx': `import type { Props } from '@/props';\nexport default (props: Props) => <i>{props.label}</i>;` }), []);
   const own = broken(root, { 'cart/src/Wrapped.tsx': `export default (props: { name: string }) => <b>{props.name}</b>;` });
   assert.deepEqual([own.places, own.report.causedBy], [['shell/src/Nested.tsx:3'], undefined]);
 });
 
-test('앱의 UI 라이브러리와 빌드 도구를 읽는다', (t) => {
+test('reads the UI library and build tool of an app', (t) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'mf-stack-')));
   t.after(() => rmSync(root, { recursive: true }));
   const config = `export default { plugins: [federation({ name: 'app', remotes: {} })] };`;
   write(root, {
     'package.json': '{ "devDependencies": { "svelte": "^5.0.0" } }',
-    // catalog처럼 버전이 적혀 있지 않으면 설치된 버전을 읽는다.
+    // If no version is written, as with catalog, the installed version is read.
     'installed/package.json': '{ "dependencies": { "react": "catalog:", "next": "15.0.0" }, "devDependencies": { "vue": "3.0.0" } }',
     'installed/node_modules/react/package.json': '{ "version": "19.2.4" }',
     'installed/next.config.mjs': config,

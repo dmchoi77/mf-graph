@@ -83,7 +83,7 @@ h1 { margin: 0; padding-right: 24px; border-right: 1px solid var(--line); font-s
 .node.changed { border-color: var(--warning); background: color-mix(in srgb, var(--warning) 8%, var(--surface)); }
 .node.changed .meta { color: var(--warning); }
 .node.selected { border-color: var(--accent); border-style: solid; box-shadow: 0 0 0 1px var(--accent), 0 0 0 5px color-mix(in srgb, var(--accent) 16%, transparent); }
-/* 뒤로 지나가는 선이 비치지 않도록 투명도 대신 색만 흐리게 한다. */
+/* Fade the colors instead of using opacity, so that lines behind the node do not show through. */
 .node.faded { box-shadow: none; }
 .node.faded .body, .node.faded .body span { color: color-mix(in srgb, var(--text) 50%, var(--surface)); }
 .node.faded .icon { opacity: 0.4; }
@@ -94,7 +94,7 @@ h1 { margin: 0; padding-right: 24px; border-right: 1px solid var(--line); font-s
 #graph > svg .related path { stroke-opacity: 1; }
 #graph > svg .faded { opacity: 0.25; }
 #graph > svg .related .flow { stroke: var(--canvas); stroke-width: 1.5; stroke-dasharray: 4 14; stroke-linecap: round; animation: flow 0.9s linear infinite; }
-/* 코드가 remote에서 host로 가는 방향 */
+/* The direction code travels, from remote to host */
 @keyframes flow { to { stroke-dashoffset: 18; } }
 stop.host { stop-color: var(--host); }
 stop.remote { stop-color: var(--remote); }

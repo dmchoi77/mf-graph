@@ -9,7 +9,7 @@ import type { Problem, Request, Response } from '../src/worker.ts';
 
 const project = join(import.meta.dirname, '..');
 
-/** cart가 앱 밖의 packages/ui를 쓰는 workspace에서 worker를 띄운다. */
+/** Starts the worker in a workspace where cart uses packages/ui outside the app. */
 function start(t: TestContext, { git }: { git: boolean }) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'mf-worker-')));
   cpSync(join(project, 'fixtures/shop'), root, { recursive: true });
@@ -33,7 +33,7 @@ function start(t: TestContext, { git }: { git: boolean }) {
     worker.kill();
     rmSync(root, { recursive: true });
   });
-  /** 요청을 보내고 검사가 끝날 때까지의 결과를 모은다. */
+  /** Sends a request and collects the results until the check ends. */
   const request = (message: Request) =>
     new Promise<{ reports: Report[]; problems: Problem[] }>((resolve) => {
       const reports: Report[] = [];
@@ -50,7 +50,7 @@ function start(t: TestContext, { git }: { git: boolean }) {
 }
 const breakages = (reports: Report[]) => reports.flatMap((report) => report.hosts).flatMap((host) => host.breakages).length;
 
-test('앱 밖의 공용 파일을 고쳐도 그 파일을 쓰는 remote를 검사한다', async (t) => {
+test('checks the remotes that use a shared file outside the app when it is edited', async (t) => {
   const { root, shared, request } = start(t, { git: true });
   const first = await request({});
   assert.deepEqual([first.reports.length, breakages(first.reports)], [1, 0]);
@@ -63,21 +63,21 @@ test('앱 밖의 공용 파일을 고쳐도 그 파일을 쓰는 remote를 검�
   assert.equal((await request({ files: [unrelated] })).reports.length, 0);
 });
 
-test('git 저장소가 아니면 이유를 알리고 사용처는 보여준다', async (t) => {
+test('reports the reason outside a git repository and still shows uses', async (t) => {
   const { request } = start(t, { git: false });
   const { reports, problems } = await request({});
   assert.equal(reports[0]!.hosts.flatMap((host) => host.usages).length, 7);
   assert.deepEqual(problems.map(({ kind }) => kind), ['git']);
 });
 
-test('커밋하지 않은 변경이 있으면 사용처를 먼저 보내고 깨진 곳은 뒤에 보낸다', async (t) => {
+test('with uncommitted changes, sends uses first and breakages later', async (t) => {
   const { shared, request } = start(t, { git: true });
   writeFileSync(shared, readFileSync(shared, 'utf8').replace('label', 'text'));
   const { reports } = await request({});
   assert.deepEqual(reports.map((report) => [report.hosts.flatMap((host) => host.usages).length, breakages([report])]), [[7, 0], [7, 2]]);
 });
 
-test('remote가 쓰는 다른 remote를 고치면 그 remote도 다시 검사한다', async (t) => {
+test('checks a remote again when another remote it uses is edited', async (t) => {
   const { root, request } = start(t, { git: true });
   const write = (file: string, text: string) => {
     mkdirSync(join(root, file, '..'), { recursive: true });

@@ -12,7 +12,7 @@ function edit(...edits: [file: string, from: string, to: string][]): Overlay {
   for (const [file, from, to] of edits) {
     const path = join(shop, file);
     const text = overlay.get(path) ?? readFileSync(path, 'utf8');
-    assert.ok(text.includes(from), `${file}에 '${from}'이 없음`);
+    assert.ok(text.includes(from), `'${from}' is not in ${file}`);
     overlay.set(path, text.replaceAll(from, to));
   }
   return overlay;
@@ -20,21 +20,21 @@ function edit(...edits: [file: string, from: string, to: string][]): Overlay {
 
 const isolated: [string, string, string] = ['shell/tsconfig.json', '"strict": false', '"strict": false, "isolatedModules": true'];
 const steps: [name: string, edits: [string, string, string][]][] = [
-  ['변경 없음', []],
-  ['prop 이름 변경', [['cart/src/Button.tsx', 'label', 'text']]],
-  ['host 한 곳을 고침', [['cart/src/Button.tsx', 'label', 'text'], ['shell/src/Header.tsx', 'label', 'text']]],
-  ['되돌림', []],
-  ['내부 타입 변경', [['cart/src/types.ts', 'price', 'amount']]],
-  ['expose 삭제', [['cart/module-federation.config.ts', "'./Button': './src/Button',", '']]],
-  ['expose 복구와 시그니처 변경', [['cart/src/formatPrice.ts', 'price: number', 'price: number, currency: string']]],
-  ['host tsconfig 변경', [isolated, ['cart/src/Button.tsx', 'label', 'text']]],
-  ['isolatedModules에서 되돌림', [isolated]],
-  ['isolatedModules에서 다시 변경', [isolated, ['cart/src/Button.tsx', 'label', 'title']]],
-  ['host에서 remote import 제거', [['shell/src/remotes.ts', "import('cart/Button')", "import('./Local')"], ['cart/src/Button.tsx', 'label', 'text']]],
-  ['마지막 되돌림', []],
+  ['no changes', []],
+  ['prop renamed', [['cart/src/Button.tsx', 'label', 'text']]],
+  ['one host fixed', [['cart/src/Button.tsx', 'label', 'text'], ['shell/src/Header.tsx', 'label', 'text']]],
+  ['reverted', []],
+  ['internal type changed', [['cart/src/types.ts', 'price', 'amount']]],
+  ['expose removed', [['cart/module-federation.config.ts', "'./Button': './src/Button',", '']]],
+  ['expose restored and signature changed', [['cart/src/formatPrice.ts', 'price: number', 'price: number, currency: string']]],
+  ['host tsconfig changed', [isolated, ['cart/src/Button.tsx', 'label', 'text']]],
+  ['reverted with isolatedModules', [isolated]],
+  ['changed again with isolatedModules', [isolated, ['cart/src/Button.tsx', 'label', 'title']]],
+  ['remote import removed from host', [['shell/src/remotes.ts', "import('cart/Button')", "import('./Local')"], ['cart/src/Button.tsx', 'label', 'text']]],
+  ['reverted at the end', []],
 ];
 
-test('이전 결과를 재사용해도 처음부터 검사한 결과와 같다', () => {
+test('gives the same result when reusing previous results as when checking from scratch', () => {
   const checker = new Checker(shop);
   checker.check('cart', new Map());
   let previousConfig = '';
@@ -47,8 +47,8 @@ test('이전 결과를 재사용해도 처음부터 검사한 결과와 같다',
   }
 });
 
-test('공개 타입이 그대로면 타입 검사를 생략하고 사용처만 찾는다', () => {
-  const current = edit(['cart/src/formatPrice.ts', '원', ' KRW']);
+test('skips type checking and only finds uses when the public types are the same', () => {
+  const current = edit(['cart/src/formatPrice.ts', ' KRW', ' USD']);
   const full = checkRemote(shop, 'cart', new Map(), current);
   const skipped = new Checker(shop).check('cart', new Map(), { current, skipUnchanged: true });
   const lines = (report: typeof full) => report.hosts.flatMap((host) => host.usages.map((u) => `${u.file}:${u.line}:${u.expose}`)).sort();
@@ -59,10 +59,10 @@ test('공개 타입이 그대로면 타입 검사를 생략하고 사용처만 �
   assert.equal(broken.hosts.flatMap((host) => host.breakages).length, 2);
 });
 
-test('공개 타입이 바뀐 expose만 changed로 표시한다', () => {
+test('marks only exposes whose public types changed as changed', () => {
   const changed = (...edits: Parameters<typeof edit>) =>
     checkRemote(shop, 'cart', new Map(), edit(...edits)).exposes.filter((expose) => expose.changed).map(({ key }) => key);
   assert.deepEqual(changed(['cart/src/Button.tsx', 'label', 'text']), ['Button']);
   assert.deepEqual(changed(['cart/src/types.ts', 'price', 'amount']), ['useCart']);
-  assert.deepEqual(changed(['cart/src/formatPrice.ts', '원', ' KRW']), []);
+  assert.deepEqual(changed(['cart/src/formatPrice.ts', ' KRW', ' USD']), []);
 });

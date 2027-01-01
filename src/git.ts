@@ -6,7 +6,7 @@ const RELEVANT = /\.([cm]?[jt]sx?|json|vue|svelte|astro|g[jt]s)$/;
 const MAX_CACHED = 5000;
 const contents = new Map<string, string>();
 
-/** 작업 트리를 ref와 갈라진 시점으로 되돌리는 overlay. */
+/** An overlay that takes the working tree back to where it branched off ref. */
 export function gitBase(root: string, ref: string): Overlay {
   const git = (cwd: string, ...args: string[]) =>
     execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 2 ** 28, stdio: ['ignore', 'pipe', 'pipe'] });

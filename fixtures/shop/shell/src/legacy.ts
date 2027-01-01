@@ -1,2 +1,2 @@
-// remote와 무관하게 원래 있던 타입 오류
+// A type error that was already there and has nothing to do with the remote
 export const count: number = 'not a number';

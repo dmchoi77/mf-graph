@@ -1,11 +1,11 @@
 import type { Cause } from './check.ts';
 import type { Problem } from './worker.ts';
 
-/** 언어를 추가하려면 여기에 이름을 적고 page와 cli에 문구를 채운다. */
+/** To add a language, add its name here and its text to page and cli. */
 export const LANGUAGES = { ko: '한국어', en: 'English' };
 export type Language = keyof typeof LANGUAGES;
 
-/** 선호하는 순서로 적힌 locale에서 지원하는 첫 언어 */
+/** The first supported language among locales listed in order of preference */
 export function pickLanguage(locales: readonly string[]): Language {
   return (locales.map((locale) => locale.split(/[-_]/)[0]!).find((code) => Object.hasOwn(LANGUAGES, code)) as Language | undefined) ?? 'en';
 }

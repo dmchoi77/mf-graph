@@ -3,32 +3,32 @@ import ts from 'typescript';
 import type { FederationApp } from './federation.ts';
 import { COMPONENTS, type FileSystem } from './files.ts';
 
-/** remote의 tsconfig로 만든, expose별 공개 타입. */
+/** Public types of each expose, generated with the tsconfig of the remote. */
 export interface Contract {
-  /** expose 키 → 가상 .d.ts 경로 */
+  /** Expose key → virtual .d.ts path */
   entries: Map<string, string>;
-  /** 가상 .d.ts 경로 → 내용. expose에서 타입으로 도달하는 파일만 있다. */
+  /** Virtual .d.ts path → content. Only has files whose types are reachable from an expose. */
   files: Map<string, string>;
-  /** 경로를 읽지 못했거나 타입을 만들 수 없는 expose */
+  /** Exposes whose path could not be read or whose types could not be generated */
   untyped: Set<string>;
-  /** 가상 .d.ts 안의 import를 remote 기준으로 해석한다. 가상 파일이 아니면 undefined. */
+  /** Resolves an import inside a virtual .d.ts from the point of view of the remote. undefined if the file is not virtual. */
   resolve(specifier: string, containingFile: string): ts.ResolvedModuleWithFailedLookupLocations | undefined;
 }
 export interface RemoteProgram {
-  /** remote를 이루는 소스(node_modules 제외) */
+  /** Sources that make up the remote, without node_modules */
   sources: Set<string>;
   /**
-   * outside가 true면 remote 폴더 밖의 공용 소스도 이 시점의 타입으로 고정한다.
-   * false면 host와 같은 원본을 쓰게 해, 같은 클래스나 symbol이 서로 다른 타입으로 취급되지 않게 한다.
+   * When true, outside also pins shared sources outside the remote folder to their types at this point in time.
+   * When false, the host uses the same originals, so that one class or symbol is not treated as two different types.
    */
   contract(outside: boolean): Contract;
 }
 
-/** 파일 → 최근 내용별 파싱 결과. base와 current가 같은 파일의 다른 내용을 번갈아 쓴다. */
+/** File → recent parse results by content. The base and the current state alternate between different contents of the same file. */
 export type SourceCache = Map<string, Map<string, ts.SourceFile>>;
 const MAX_VERSIONS = 3;
 
-/** 이전 프로그램과, 그때의 파일 상태 */
+/** The previous program and the state of its files */
 export interface ProgramSlot {
   program?: ts.Program;
   key?: string;
@@ -42,16 +42,16 @@ export interface RemoteState {
 
 export const VIRTUAL_SUFFIX = '.mf-contract.d.ts';
 
-/** remote 자신과, 거기서 import를 따라 닿는 다른 remote */
+/** The remote itself and the other remotes its imports lead to */
 export interface LinkedApp {
   app: FederationApp;
-  /** import에 쓰는 alias → remote */
+  /** Alias used in imports → remote */
   remotes: Map<string, FederationApp>;
-  /** 이 앱의 파일에 있는 import를 해석할 설정. 읽지 못했으면 undefined. */
+  /** The config that resolves imports in files of this app. undefined if it could not be read. */
   options: ts.CompilerOptions | undefined;
 }
 
-/** generation은 파일이 생기거나 없어질 때마다 달라진다. linked는 app이 다른 remote를 쓸 때만 준다. */
+/** generation changes whenever a file is added or removed. linked is passed only when app uses other remotes. */
 export function openRemote(
   app: FederationApp,
   configs: readonly ts.ParsedCommandLine[],
@@ -68,13 +68,13 @@ export function openRemote(
   }
   const config = configOf(app, configs, sys);
   const options: ts.CompilerOptions = { ...declarationOptions(config.options), noCheck: true };
-  // JS는 추론된 타입이 실제 계약보다 엄격해 오탐을 만들므로 checkJs를 켠 경우만 쓴다.
+  // Inferred types of JS are stricter than the actual contract and cause false positives, so use them only when checkJs is on.
   const isTyped = (source: string) => options.checkJs || !/\.[cm]?jsx?$/.test(source);
   const typed = [...exposed.values()].filter(isTyped);
 
   const owners = linked.toSorted((a, b) => b.app.dir.length - a.app.dir.length);
   const ownerOf = (file: string) => owners.find((owner) => file.startsWith(`${owner.app.dir}/`));
-  /** 다른 remote의 import면 그 expose의 소스 */
+  /** The source of the expose if this imports another remote */
   const remoteSource = (specifier: string, file: string): string | undefined => {
     for (const [alias, target] of ownerOf(file)?.remotes ?? []) {
       const key = exposeKey(specifier, [alias]);
@@ -111,7 +111,7 @@ export function openRemote(
     moduleCaches.set(scope, moduleCache);
     const result = ts.resolveModuleName(specifier, file, scope, host, moduleCache, redirect, mode);
     const target = result.resolvedModule;
-    // 외부 라이브러리로 표시된 소스는 타입을 내보내지 않는다. symlink로 연결된 workspace 패키지는 외부가 아니다.
+    // Sources marked as external libraries emit no types. Workspace packages linked by symlink are not external.
     if (!target?.isExternalLibraryImport || target.resolvedFileName.includes('/node_modules/')) return result;
     return { ...result, resolvedModule: { ...target, isExternalLibraryImport: false } };
   };
@@ -135,7 +135,7 @@ export function openRemote(
         if (files.has(virtual)) return virtual;
         let text = source.isDeclarationFile ? source.text : emitDeclaration(program, source);
         if (text === undefined) return undefined;
-        // host에 `declare module 'ui/…'`가 있으면 그것이 우선하므로, 다른 remote의 import는 소스 경로로 바꾼다.
+        // A `declare module 'ui/…'` in the host would take precedence, so turn imports of other remotes into source paths.
         for (const specifier of linked.length ? new Set(importsOf(text)) : []) {
           const remote = remoteSource(specifier, source.fileName);
           if (remote) text = text.replaceAll(`'${specifier}'`, `'${remote}'`).replaceAll(`"${specifier}"`, `"${remote}"`);
@@ -172,7 +172,7 @@ export function openRemote(
   });
 }
 
-/** 바뀐 것이 없으면 이전 프로그램을 그대로 쓰고, 있으면 이전 것을 재사용해 새로 만든다. */
+/** Returns the previous program if nothing changed, or else creates a new one that reuses it. */
 export function reuseProgram(
   slot: ProgramSlot,
   key: string,
@@ -183,7 +183,7 @@ export function reuseProgram(
 ): ts.Program {
   const sameShape = slot.key === key;
   if (slot.program && sameShape && [...slot.stamps!].every(([file, stamp]) => sys.stamp(file) === stamp)) return slot.program;
-  // 파일이나 expose가 생기거나 없어지면 이전의 모듈 해석 결과를 버린다.
+  // When a file or an expose is added or removed, discard the previous module resolutions.
   host.hasInvalidatedResolutions = () => !sameShape;
   slot.program = ts.createProgram(roots, options, host, slot.program);
   slot.key = key;
@@ -225,7 +225,7 @@ export function sameContract(a: Contract, b: Contract): boolean {
   return same(a.entries, b.entries) && same(a.files, b.files);
 }
 
-/** expose의 공개 타입 전체(따라 들어가는 내부 타입 포함). 타입이 없으면 undefined. */
+/** All public types of the expose, including the internal types they refer to. undefined if it has no types. */
 export function exposeText(contract: Contract, key: string): string | undefined {
   const entry = contract.entries.get(key);
   if (!entry) return undefined;
@@ -239,7 +239,7 @@ export function exposeText(contract: Contract, key: string): string | undefined 
   return [...reached].sort().map((file) => `${file}\n${contract.files.get(file)}`).join('\n');
 }
 
-/** `declare module 'cart/…'`는 실제 타입보다 우선하므로, 위치를 유지한 채 지운다. */
+/** `declare module 'cart/…'` takes precedence over the actual types, so blank it out without moving anything. */
 export function removeAmbientRemotes(path: string, text: string, isRemote: (specifier: string) => boolean): string {
   if (!text.includes('declare module')) return text;
   const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest);
@@ -251,7 +251,7 @@ export function removeAmbientRemotes(path: string, text: string, isRemote: (spec
   return text;
 }
 
-/** 'cart/Button' → 'Button', 'cart' → '', 무관한 specifier → undefined. Vite의 '?…' 옵션은 뺀다. */
+/** 'cart/Button' → 'Button', 'cart' → '', unrelated specifier → undefined. Vite's '?…' options are dropped. */
 export function exposeKey(specifier: string, aliases: string[]): string | undefined {
   for (const alias of aliases) {
     if (specifier === alias) return '';
@@ -260,13 +260,13 @@ export function exposeKey(specifier: string, aliases: string[]): string | undefi
   return undefined;
 }
 
-/** 여러 tsconfig 중 expose한 파일이 속한 것 */
+/** The tsconfig, out of several, that the exposed file belongs to */
 export function configOf(app: FederationApp, configs: readonly ts.ParsedCommandLine[], sys: ts.System): ts.ParsedCommandLine {
   const sources = [...app.exposes.keys()].map((key) => resolveExpose(app, key, sys));
   return configs.find(({ fileNames }) => sources.some((source) => source && fileNames.includes(source))) ?? configs[0]!;
 }
 
-/** expose가 가리키는 실제 파일. 없으면 undefined. */
+/** The actual file an expose points to. undefined if there is none. */
 export function resolveExpose(app: FederationApp, key: string, sys: ts.System): string | undefined {
   const target = app.exposes.get(key);
   if (target === undefined) return undefined;
@@ -280,7 +280,7 @@ export const resolvedTo = (resolvedFileName: string): ts.ResolvedModuleWithFaile
   resolvedModule: { resolvedFileName, extension: ts.Extension.Dts, isExternalLibraryImport: false },
 });
 
-/** 앱을 검사할 tsconfig들. references만 있으면 참조된 설정을, TS 설정이 없는 JS 앱이면 기본 설정을 쓴다. */
+/** The tsconfigs to check the app with: the referenced ones if there are only references, or the default options for a JS app without a TS config. */
 export function readTsConfigs(app: FederationApp, sys: ts.System, customConditions: readonly string[] = []): ts.ParsedCommandLine[] {
   const host = { ...sys, onUnRecoverableConfigFileDiagnostic: () => {} };
   const extensions = COMPONENTS.map((extension) => ({ extension, isMixedContent: true, scriptKind: ts.ScriptKind.Deferred }));
@@ -313,8 +313,8 @@ export function readTsConfigs(app: FederationApp, sys: ts.System, customConditio
 const DEFAULT_CONDITIONS = new Set(['types', 'import', 'require', 'node', 'default']);
 
 /**
- * 앱이 쓰는 workspace 패키지의 exports에서 TypeScript 소스를 가리키는 조건.
- * 이 조건이 없으면 오래됐을 수 있는 빌드 결과물의 타입을 읽는다.
+ * The conditions that point to TypeScript sources in the exports of the workspace packages the app uses.
+ * Without them, types are read from build output that may be out of date.
  */
 function sourceConditions(app: FederationApp, sys: ts.System): string[] {
   const read = (path: string) => ts.parseConfigFileTextToJson(path, sys.readFile(path) ?? '{}').config ?? {};
@@ -334,7 +334,7 @@ function sourceConditions(app: FederationApp, sys: ts.System): string[] {
   return [...conditions];
 }
 
-/** 앱에서 name을 import할 때 쓰이는 패키지 폴더 */
+/** The package folder used when the app imports name */
 export function findPackage(name: string, app: FederationApp, sys: ts.System): string | undefined {
   for (let dir = app.dir; dir.startsWith(app.root); dir = dirname(dir)) {
     const path = join(dir, 'node_modules', name);
@@ -343,7 +343,7 @@ export function findPackage(name: string, app: FederationApp, sys: ts.System): s
   return undefined;
 }
 
-/** 내용이 같은 파일은 cache에서 재사용한다. 같은 options를 쓰는 프로그램끼리만 cache를 공유해야 한다. */
+/** Reuses files with the same content from the cache. Only programs with the same options may share a cache. */
 export function createHost(options: ts.CompilerOptions, sys: FileSystem, cache: SourceCache): ts.CompilerHost {
   const host = ts.createCompilerHost(options, true);
   host.fileExists = sys.fileExists;

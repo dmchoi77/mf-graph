@@ -1,23 +1,23 @@
 import { statSync } from 'node:fs';
 import ts from 'typescript';
 
-/** 디스크 위에 덮어쓸 파일 내용. undefined는 "존재하지 않음"을 뜻한다. */
+/** File contents that override the disk. undefined means the file does not exist. */
 export type Overlay = ReadonlyMap<string, string | undefined>;
 
 export interface FileSystem extends ts.System {
-  /** 내용이 바뀌면 달라지는 값. 파일이 없으면 undefined. 한 번 읽은 값은 이 객체가 쓰이는 동안 유지된다. */
+  /** A value that changes with the content, or undefined if there is no file. Once read, it stays the same for the lifetime of this object. */
   stamp(path: string): string | undefined;
 }
 
-/** TypeScript가 읽지 못하는 컴포넌트 파일. 'App.vue'의 스크립트를 'App.vue.ts'라는 이름으로 읽는다. */
+/** Component files TypeScript cannot read. The script of 'App.vue' is read under the name 'App.vue.ts'. */
 export const COMPONENTS = ['.vue', '.svelte', '.astro', '.gts', '.gjs'];
 
-/** 'App.vue.ts' → 'App.vue'. 다른 파일은 그대로 둔다. */
+/** 'App.vue.ts' → 'App.vue'. Other files are left as they are. */
 export function sourcePath(path: string): string {
   return COMPONENTS.some((extension) => path.endsWith(`${extension}.ts`)) ? path.slice(0, -'.ts'.length) : path;
 }
 
-/** 위치가 달라지지 않도록 스크립트가 아닌 부분을 공백으로 바꾼다. */
+/** Replaces everything but the scripts with spaces so that positions stay the same. */
 function scriptOf(path: string, text: string): string {
   const blank = (part: string) => part.replace(/[^\r\n]/g, ' ');
   if (/\.g[jt]s$/.test(path)) return text.replace(/<template\b[^>]*>[\s\S]*?<\/template>/g, blank);
@@ -32,7 +32,7 @@ function scriptOf(path: string, text: string): string {
   return script + blank(text.slice(end));
 }
 
-/** 디스크 대신 overlay를 먼저 보는 ts.System. */
+/** A ts.System that looks at the overlay before the disk. */
 export function overlaySystem(overlay: Overlay): FileSystem {
   const stamps = new Map<string, string | undefined>();
   const readStamp = (path: string) => {
@@ -57,7 +57,7 @@ export function overlaySystem(overlay: Overlay): FileSystem {
     readDirectory: (path, extensions, exclude, include, depth) => {
       const files = ts.sys.readDirectory(path, extensions, exclude, include, depth).filter((file) => overlay.get(file) !== undefined || !overlay.has(file));
       if (exclude || include) return files;
-      // 폴더 전체를 읽을 때는 overlay에만 있는(지금은 지워진) 파일도 넣는다.
+      // When reading a whole folder, include files that are only in the overlay because they have since been deleted.
       const added = [...overlay].filter(([file, text]) => text !== undefined && file.startsWith(`${path}/`) && extensions?.some((extension) => file.endsWith(extension)));
       return [...new Set([...files, ...added.map(([file]) => file)])];
     },

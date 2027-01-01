@@ -9,7 +9,7 @@ import type { ViewState } from '../src/page.ts';
 
 const project = join(import.meta.dirname, '..');
 
-test('명령을 실행하면 그래프를 보내고, 저장과 커밋을 따라 갱신한다', { timeout: 60_000 }, async (t) => {
+test('sends the graph when the command is run, and updates it on saves and commits', { timeout: 60_000 }, async (t) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'mf-serve-')));
   cpSync(join(project, 'fixtures/shop'), root, { recursive: true });
   symlinkSync(join(project, 'node_modules'), join(root, 'node_modules'));
@@ -19,7 +19,7 @@ test('명령을 실행하면 그래프를 보내고, 저장과 커밋을 따라 
   git('add', '.');
   git('commit', '-m', 'base');
 
-  // 하위 폴더에서 실행해도 저장소 전체를 본다.
+  // Covers the whole repository even when run in a subfolder.
   const command = spawn(process.execPath, [join(project, 'dist/serve.js'), '--no-open', '--editor', 'cursor'], { cwd: join(root, 'cart') });
   t.after(() => {
     command.kill();
@@ -58,9 +58,9 @@ test('명령을 실행하면 그래프를 보내고, 저장과 커밋을 따라 
   await until((state) => broken(state) === 0);
 });
 
-test('도움말은 시스템 언어로 나오고, 지원하지 않는 언어면 영어로 나온다', () => {
+test('shows help in the system language, or in English if the language is not supported', () => {
   const help = (locale: string) => execFileSync(process.execPath, [join(project, 'dist/serve.js'), '--help'], { encoding: 'utf8', env: { ...process.env, LC_ALL: locale } });
-  assert.match(help('ko_KR.UTF-8'), /^사용법/);
+  assert.match(help('ko_KR.UTF-8'), /^\p{Script=Hangul}/u);
   assert.match(help('en_US.UTF-8'), /^Usage/);
   assert.match(help('fr_FR.UTF-8'), /^Usage/);
 });
