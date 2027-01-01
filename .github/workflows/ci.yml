@@ -23,3 +23,9 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
+      # The tests need Node 22 to run TypeScript, so bundle the one that runs dist for the oldest supported version.
+      - run: pnpm exec rolldown test/serve.test.ts --platform node --file dist/serve.test.js
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20.11.0
+      - run: node --test dist/serve.test.js
