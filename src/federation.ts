@@ -44,6 +44,12 @@ export function findEntries(root: string, sys: ts.System): string[] {
     .filter((path) => CONFIG_NAME.test(path.slice(path.lastIndexOf('/') + 1)) && !path.endsWith('.d.ts'));
 }
 
+/** Whether findEntries would have returned this file if it still existed */
+export function wasEntry(root: string, path: string): boolean {
+  const inner = path.slice(root.length);
+  return path.startsWith(`${root}/`) && !/\/(node_modules|dist|build\/static)\/|\/\./.test(inner) && CONFIG_NAME.test(inner.slice(inner.lastIndexOf('/') + 1));
+}
+
 /**
  * Collects the MF options from bundler configs and the files they import by relative path. The configs are not executed.
  * With remoteAlias ('@remote/{name}'), every remote in the workspace is also linked by that alias.

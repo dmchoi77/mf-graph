@@ -170,6 +170,31 @@ test('the CLI compares with the git base', (t) => {
   assert.match(result.stdout, /shell\/src\/Header\.tsx:3/);
 });
 
+test('reports the uses of a remote that was renamed, deleted or left without exposes', () => {
+  const config = join(shop, 'cart/module-federation.config.ts');
+  const text = readFileSync(config, 'utf8');
+  const brokenBy = (after: string | undefined, before = text, name = 'cart') => {
+    const host = join(shop, 'shell/module-federation.config.ts');
+    const current = new Map([[config, after], [host, readFileSync(host, 'utf8').replace('cart@', `${name}@`)]]);
+    const checker = new Checker(shop);
+    const base = new Map([[config, before]]);
+    const apps = checker.apps(current, false, base);
+    const remote = apps.find((app) => app.name === name)!;
+    return broken(checker.check(remote.dir, base, { current, apps, skipUnchanged: true }));
+  };
+  const uses = ['admin/src/Cart.tsx:1', 'admin/src/price.ts:4', 'admin/src/price.ts:8', 'shell/src/Total.tsx:1', 'shell/src/Total.tsx:2', 'shell/src/Total.tsx:3', 'shell/src/remotes.ts:3'];
+  assert.deepEqual(brokenBy(text.replace("name: 'cart'", "name: 'basket'")), uses);
+  assert.deepEqual(brokenBy(undefined), uses);
+  assert.deepEqual(brokenBy(text.replace(/exposes: \{[\s\S]*?\n  \},/, 'exposes: {},')), uses);
+  // A config that can no longer be read does not mean that the remote is gone.
+  assert.deepEqual(brokenBy(text.replace("name: 'cart'", 'name: getName()'), text.replace("name: 'cart'", "name: 'store'"), 'store'), []);
+  assert.deepEqual(brokenBy(text.replace(/exposes: \{[\s\S]*?\n  \},/, 'exposes: getExposes(),')), []);
+  assert.deepEqual(brokenBy("import { config } from 'shared-config';\nexport default config({ name: 'cart', ...config });"), []);
+  // It was already gone at the base.
+  const renamed = text.replace("name: 'cart'", "name: 'basket'");
+  assert.deepEqual(brokenBy(renamed, renamed), []);
+});
+
 test('marks a remote outside the workspace as external and only finds its uses', () => {
   // As if the cart folder were in another repository. admin uses the same remote by another alias.
   const current = new Map([[join(shop, 'cart/module-federation.config.ts'), undefined]]);
@@ -177,7 +202,7 @@ test('marks a remote outside the workspace as external and only finds its uses',
   const apps = checker.apps(current);
   const external = apps.filter((app) => app.isExternal);
   assert.deepEqual(external.map(({ name }) => name), ['cart']);
-  const report = checker.check(external[0]!.dir, new Map(), { current, apps });
+  const report = checker.check(external[0]!.dir, current, { current, apps });
   const usages = report.hosts.map((host) => `${host.name}: ${[...new Set(host.usages.map(({ expose }) => expose))].sort()}`);
   assert.deepEqual(usages.sort(), ['admin: Button,formatPrice', 'shell: Button,formatPrice,styles,useCart']);
   assert.deepEqual([report.exposes, broken(report)], [[], []]);

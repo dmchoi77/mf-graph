@@ -117,3 +117,21 @@ test('keeps checking a remote after its last expose is removed', async (t) => {
   assert.equal((await result("import { config } from 'shared-config';\nexport default config({ name: 'cart', ...config });"))[1], 0);
   assert.deepEqual(await result(text), [[cart], 0]);
 });
+
+test('reports a remote renamed in a file its config imports, and clears it when reverted', async (t) => {
+  const { root, request } = start(t, { git: true });
+  const config = join(root, 'cart/module-federation.config.ts');
+  const options = join(root, 'cart/options.ts');
+  const text = readFileSync(config, 'utf8');
+  writeFileSync(options, text);
+  writeFileSync(config, `export { default } from './options';`);
+  execFileSync('git', ['add', '.'], { cwd: root });
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'options'], { cwd: root });
+  assert.equal(breakages((await request({})).reports), 0);
+  for (let round = 0; round < 2; round++) {
+    writeFileSync(options, text.replace("name: 'cart'", "name: 'basket'"));
+    assert.equal(breakages((await request({ files: [options] })).reports), 7);
+    writeFileSync(options, text);
+    assert.equal(breakages((await request({ files: [options] })).reports), 0);
+  }
+});

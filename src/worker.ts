@@ -33,6 +33,8 @@ const checker = new Checker(root, settings ? (JSON.parse(settings) as CheckerSet
 const send = (message: Response) => process.send!(message);
 
 let apps: FederationApp[] = [];
+/** Folders of the remotes found by the previous request */
+let known = new Set<string>();
 /** Folders of the remotes to check */
 const pending = new Set<string>();
 /** Folders of the remotes whose uses have been sent at least once */
@@ -75,8 +77,9 @@ process.on('message', (request: Request) => {
   const files = configChanged ? undefined : request.files;
   for (const remote of remotes()) {
     const affected = (file: string) => contains(remote, file) || hosts.get(remote.dir)!.some(({ app }) => inside(app.dir, file));
-    if (!files || files.some(affected)) pending.add(remote.dir);
+    if (!files || !known.has(remote.dir) || files.some(affected)) pending.add(remote.dir);
   }
+  known = new Set(hosts.keys());
   void run();
 });
 process.on('disconnect', () => process.exit());
