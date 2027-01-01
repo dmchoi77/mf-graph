@@ -14,8 +14,8 @@ export interface ViewState {
 const TOP = 28;
 /** #scroll의 좌우 padding */
 const PADDING = 24;
-const ROW = 64;
-const NODE_HEIGHT = 50;
+const ROW = 72;
+const NODE_HEIGHT = 62;
 const MIN_GAP = 96;
 const MAX_GAP = 320;
 
@@ -158,13 +158,13 @@ function renderGraph() {
   }
 
   const buttons = nodes.map((node) => {
-    const { id, name, exposes, isExternal } = node;
+    const { id, name, stack, exposes, isExternal } = node;
     const count = sum(edges.filter(({ to }) => to === id), ({ breakages }) => breakages.length);
-    const button = element('button', ['node', isExternal && 'external', count ? 'broken' : exposes.some(({ changed }) => changed) && 'changed', id === selected ? 'selected' : selected && !near.has(id) && 'faded'].filter(Boolean).join(' '), element('span', 'name', name), element('span', 'meta', describe(node)));
+    const button = element('button', ['node', isExternal && 'external', count ? 'broken' : exposes.some(({ changed }) => changed) && 'changed', id === selected ? 'selected' : selected && !near.has(id) && 'faded'].filter(Boolean).join(' '), element('span', 'name', name), ...(stack.length ? [element('span', 'stack', stack.join(' · '))] : []), element('span', 'meta', describe(node)));
     const { x, y } = positions.get(id)!;
     Object.assign(button.style, { left: `${x}px`, top: `${y}px`, width: `${width}px` });
     button.dataset.id = id;
-    button.title = `${name}${count ? `: ${count}곳 깨짐` : ''}\n${isExternal ? '이 저장소에서 찾지 못한 remote' : id}`;
+    button.title = `${name}${count ? `: ${count}곳 깨짐` : ''}\n${stack.length ? `${stack.join(' · ')}\n` : ''}${isExternal ? '이 저장소에서 찾지 못한 remote' : id}`;
     button.setAttribute('aria-pressed', String(id === selected));
     button.onclick = () => select(id === selected ? undefined : id);
     return button;
@@ -259,7 +259,7 @@ function renderDetail(node: GraphNode): Node[] {
   const broken = reasons([...incoming, ...outgoing]);
   const nodes: Node[] = [
     back,
-    element('h2', '', node.name, ...roles.map((role) => element('span', 'note', role))),
+    element('h2', '', node.name, ...[...roles, ...node.stack].map((text) => element('span', 'note', text))),
     ...(node.isExternal ? [element('p', 'dim', '이 저장소에서 찾지 못한 remote입니다. 사용처만 보여주고 깨짐은 검사하지 않습니다.')] : []),
     ...(broken.length ? [element('section', 'broken', ...broken)] : []),
   ];

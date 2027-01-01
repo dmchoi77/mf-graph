@@ -6,7 +6,7 @@ import { buildGraph, layout, overview, type Graph } from '../src/graph.ts';
 /** '*'가 붙은 앱은 expose가 있다. */
 function graph(names: string[], links: [from: string, to: string][]): Graph {
   return {
-    nodes: names.map((name) => ({ id: name.replace('*', ''), name, exposes: name.endsWith('*') ? [{ key: 'A', changed: false }] : [], isExternal: false, unreadable: [] })),
+    nodes: names.map((name) => ({ id: name.replace('*', ''), name, exposes: name.endsWith('*') ? [{ key: 'A', changed: false }] : [], stack: [], isExternal: false, unreadable: [] })),
     edges: links.map(([from, to]) => ({ from, to, usages: [], breakages: [] })),
   };
 }
@@ -30,9 +30,9 @@ test('아무도 쓰지 않는 remote는 remote 열에 둔다', () => {
 test('검사가 끝나기 전에도 설정만으로 연결을 만들고, 끝나면 결과를 붙인다', () => {
   const place = { file: '/w/shell/a.ts', line: 1, column: 1 };
   const apps = [
-    { dir: '/w/shell', name: 'shell', exposes: [], isExternal: false, unreadable: [], remotes: [{ alias: 'cart', dir: '/w/cart' }, { alias: '@mf/cart', dir: '/w/cart' }] },
-    { dir: '/w/cart', name: 'cart', exposes: ['Button'], isExternal: false, unreadable: [], remotes: [] },
-    { dir: '/w/other', name: 'other', exposes: [], isExternal: false, unreadable: [], remotes: [] },
+    { dir: '/w/shell', name: 'shell', exposes: [], stack: [], isExternal: false, unreadable: [], remotes: [{ alias: 'cart', dir: '/w/cart' }, { alias: '@mf/cart', dir: '/w/cart' }] },
+    { dir: '/w/cart', name: 'cart', exposes: ['Button'], stack: [], isExternal: false, unreadable: [], remotes: [] },
+    { dir: '/w/other', name: 'other', exposes: [], stack: [], isExternal: false, unreadable: [], remotes: [] },
   ];
   const before = buildGraph(apps, new Map());
   assert.deepEqual(before.nodes.map(({ name }) => name), ['shell', 'cart']);
@@ -48,7 +48,7 @@ test('검사가 끝나기 전에도 설정만으로 연결을 만들고, 끝나�
 });
 
 test('이름이 겹치는 앱만 폴더로 구분한다', () => {
-  const app = (dir: string, name: string) => ({ dir, name, exposes: ['A'], isExternal: false, unreadable: [], remotes: [] });
+  const app = (dir: string, name: string) => ({ dir, name, exposes: ['A'], stack: [], isExternal: false, unreadable: [], remotes: [] });
   const { nodes } = buildGraph([app('/w/react/host', 'host'), app('/w/vue/host', 'host'), app('/w/vue/island', 'island')], new Map());
   assert.deepEqual(nodes.map(({ name }) => name), ['react/host', 'vue/host', 'island']);
 });

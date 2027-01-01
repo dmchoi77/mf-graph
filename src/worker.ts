@@ -1,5 +1,6 @@
+import ts from 'typescript';
 import { Checker, hostsOf, type CheckerSettings, type Report } from './check.ts';
-import { isConfigFile, type FederationApp } from './federation.ts';
+import { isConfigFile, stackOf, type FederationApp } from './federation.ts';
 import { gitBase } from './git.ts';
 import type { Overlay } from './files.ts';
 
@@ -8,6 +9,8 @@ export type Request = { files?: string[]; structural?: boolean };
 export interface AppIndex {
   dir: string;
   name: string;
+  /** UI 라이브러리와 빌드 도구 */
+  stack: string[];
   exposes: string[];
   /** workspace에 소스가 없는 remote인지 */
   isExternal: boolean;
@@ -53,6 +56,7 @@ process.on('message', (request: Request) => {
     apps: apps.map((app) => ({
       dir: app.dir,
       name: app.name,
+      stack: stackOf(app, ts.sys),
       exposes: [...app.exposes.keys()],
       isExternal: !!app.isExternal,
       unreadable: [...app.unreadableRemotes, ...app.unreadable],

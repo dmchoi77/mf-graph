@@ -3,7 +3,9 @@ import { cpSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symli
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { test, type TestContext } from 'node:test';
+import ts from 'typescript';
 import { checkRemote } from '../src/check.ts';
+import { findEntries, loadApps, stackOf } from '../src/federation.ts';
 
 const project = join(import.meta.dirname, '..');
 type Files = Record<string, string>;
@@ -175,4 +177,26 @@ test('컴포넌트 파일의 스크립트에서 사용처와 깨진 곳을 찾�
   assert.deepEqual(inComponents(report.hosts[0]!.usages), ['shell/src/App.svelte:2', 'shell/src/App.vue:6', 'shell/src/app.gts:1', 'shell/src/page.astro:2']);
   // .astro의 호출은 템플릿에 있어 검사하지 않는다.
   assert.deepEqual(places.filter((place) => !/\.tsx?:/.test(place)), ['shell/src/App.svelte:2', 'shell/src/App.vue:7', 'shell/src/app.gts:2']);
+});
+
+test('앱의 UI 라이브러리와 빌드 도구를 읽는다', (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'mf-stack-')));
+  t.after(() => rmSync(root, { recursive: true }));
+  const config = `export default { plugins: [federation({ name: 'app', remotes: {} })] };`;
+  write(root, {
+    'package.json': '{ "devDependencies": { "svelte": "^5.0.0" } }',
+    // catalog처럼 버전이 적혀 있지 않으면 설치된 버전을 읽는다.
+    'installed/package.json': '{ "dependencies": { "react": "catalog:", "next": "15.0.0" }, "devDependencies": { "vue": "3.0.0" } }',
+    'installed/node_modules/react/package.json': '{ "version": "19.2.4" }',
+    'installed/next.config.mjs': config,
+    'declared/package.json': '{ "devDependencies": { "vue": "^3.2.45", "@rsbuild/core": "1.0.0", "@rspack/core": "1.0.0" } }',
+    'declared/module-federation.config.ts': config,
+    'hoisted/package.json': '{}',
+    'hoisted/vite.config.ts': config,
+  });
+  const apps = loadApps(root, findEntries(root, ts.sys), ts.sys);
+  assert.deepEqual(
+    Object.fromEntries(apps.map((app) => [relative(root, app.dir), stackOf(app, ts.sys)])),
+    { installed: ['React 19', 'Next.js'], declared: ['Vue 3', 'Rsbuild'], hoisted: ['Svelte 5', 'Vite'] },
+  );
 });

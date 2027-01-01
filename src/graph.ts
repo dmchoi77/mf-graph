@@ -4,6 +4,8 @@ import type { AppIndex } from './worker.ts';
 export interface GraphNode {
   id: string;
   name: string;
+  /** UI 라이브러리와 빌드 도구. 예: ['React 19', 'Vite'] */
+  stack: string[];
   /** changed는 기준 시점과 공개 타입이 달라졌는지 */
   exposes: { key: string; changed: boolean }[];
   /** workspace에 소스가 없어 사용처만 아는 remote. exposes에는 쓰고 있는 것만 있다. */
@@ -35,11 +37,11 @@ export function buildGraph(apps: readonly AppIndex[], reports: ReadonlyMap<strin
   const names = labels(apps);
   const nodes = apps
     .filter((app) => app.exposes.length || app.remotes.length || app.isExternal || app.unreadable.length)
-    .map(({ dir, exposes, isExternal, unreadable }): GraphNode => {
+    .map(({ dir, stack, exposes, isExternal, unreadable }): GraphNode => {
       const changed = new Set(reports.get(dir)?.exposes.filter((expose) => expose.changed).map(({ key }) => key));
       const used = new Set(edges.filter(({ to }) => to === dir).flatMap(({ usages }) => usages?.map(({ expose }) => expose) ?? []));
       const keys = isExternal ? [...used].sort() : exposes;
-      return { id: dir, name: names.get(dir)!, exposes: keys.map((key) => ({ key, changed: changed.has(key) })), isExternal, unreadable };
+      return { id: dir, name: names.get(dir)!, stack, exposes: keys.map((key) => ({ key, changed: changed.has(key) })), isExternal, unreadable };
     });
   return { nodes, edges };
 }

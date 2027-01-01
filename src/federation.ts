@@ -97,6 +97,61 @@ export function externalRemotes(apps: readonly FederationApp[], root: string): F
   }));
 }
 
+const LIBRARIES: Record<string, string> = {
+  react: 'React', preact: 'Preact', vue: 'Vue', svelte: 'Svelte', 'solid-js': 'Solid', '@angular/core': 'Angular', lit: 'Lit', 'ember-source': 'Ember', alpinejs: 'Alpine.js',
+};
+/** [이름, 설정 파일 이름, 패키지]. 다른 도구를 감싸는 것이 앞에 온다. */
+const TOOLS: [string, RegExp, string][] = [
+  ['Next.js', /^next\./i, 'next'],
+  ['Modern.js', /^modern\./i, '@modern-js/app-tools'],
+  ['Astro', /^astro\./i, 'astro'],
+  ['Rsbuild', /^rsbuild\./i, '@rsbuild/core'],
+  ['Vite', /^vite\./i, 'vite'],
+  ['Rspack', /rspack/i, '@rspack/core'],
+  ['Webpack', /webpack/i, 'webpack'],
+];
+
+/** 앱이 쓰는 UI 라이브러리와 빌드 도구. 예: ['React 19', 'Vite'] */
+export function stackOf(app: FederationApp, sys: ts.System): string[] {
+  if (app.isExternal) return [];
+  const own = readPackage(join(app.dir, 'package.json'), sys);
+  // 직접 쓰는 것이 없을 때만 개발용 의존성을 본다.
+  let libraries = [own.dependencies, { ...own.peerDependencies, ...own.devDependencies }].map(librariesIn).find((found) => found.length) ?? [];
+  // 의존성을 저장소 루트에 모아 두면 어느 앱의 것인지 알 수 없으므로 하나뿐일 때만 쓴다.
+  for (let dir = app.dir; !libraries.length && dir !== app.root && dir !== dirname(dir); ) {
+    dir = dirname(dir);
+    const shared = readPackage(join(dir, 'package.json'), sys);
+    libraries = librariesIn({ ...shared.devDependencies, ...shared.dependencies });
+    if (libraries.length > 1) libraries = [];
+  }
+  const files = app.entries.map((entry) => basename(entry));
+  const installed = { ...own.devDependencies, ...own.dependencies };
+  const tool = TOOLS.find(([, pattern]) => files.some((file) => pattern.test(file))) ?? TOOLS.find(([, , name]) => name in installed);
+  return [
+    ...libraries.map(([name, range]) => [LIBRARIES[name], majorVersion(name, range, app.dir, sys)].filter(Boolean).join(' ')),
+    ...(tool ? [tool[0]] : []),
+  ];
+}
+
+const librariesIn = (dependencies: Record<string, string> = {}) => Object.entries(dependencies).filter(([name]) => Object.hasOwn(LIBRARIES, name));
+
+/** 설치된 버전을 먼저 본다. package.json에는 'catalog:'처럼 버전이 없을 수 있다. */
+function majorVersion(name: string, range: string, from: string, sys: ts.System): string | undefined {
+  for (let dir = from; ; dir = dirname(dir)) {
+    const { version } = readPackage(join(dir, 'node_modules', name, 'package.json'), sys);
+    if (version) return version.split('.')[0];
+    if (dir === dirname(dir)) return /^(?:npm:.+@)?[\^~>=v ]*(\d+)/.exec(range)?.[1];
+  }
+}
+
+function readPackage(path: string, sys: ts.System): { version?: string } & Partial<Record<'dependencies' | 'devDependencies' | 'peerDependencies', Record<string, string>>> {
+  try {
+    return JSON.parse(sys.readFile(path) ?? '{}');
+  } catch {
+    return {}; // 저장하는 중이면 다음 변경에서 다시 읽는다.
+  }
+}
+
 /** 설정 파일에서 위로 올라가며 처음 만나는 패키지 폴더 */
 function appDir(entry: string, root: string, sys: ts.System): string {
   const isPackage = (dir: string) => ['package.json', 'tsconfig.json'].some((file) => sys.fileExists(join(dir, file)));
