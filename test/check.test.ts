@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
-import { test } from 'node:test';
+import { dirname, join, relative } from 'node:path';
+import { test, type TestContext } from 'node:test';
 import { Checker, checkRemote } from '../src/check.ts';
+import { gitBase } from '../src/git.ts';
 import { page } from '../src/i18n.ts';
 
 const project = join(import.meta.dirname, '..');
@@ -193,6 +194,95 @@ test('reports the uses of a remote that was renamed, deleted or left without exp
   // It was already gone at the base.
   const renamed = text.replace("name: 'cart'", "name: 'basket'");
   assert.deepEqual(brokenBy(renamed, renamed), []);
+});
+
+/** The example in a git repository. files are added to it before the commit. */
+function committed(t: TestContext, files: Record<string, string> = {}) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'mf-moved-')));
+  t.after(() => rmSync(root, { recursive: true }));
+  cpSync(shop, root, { recursive: true });
+  symlinkSync(join(project, 'node_modules'), join(root, 'node_modules'));
+  const write = (file: string, text: string) => {
+    mkdirSync(dirname(join(root, file)), { recursive: true });
+    writeFileSync(join(root, file), text);
+  };
+  write('.gitignore', 'node_modules\n');
+  for (const [file, text] of Object.entries(files)) write(file, text);
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: root, stdio: 'ignore' });
+  git('init');
+  git('add', '.');
+  git('commit', '-m', 'base');
+  return {
+    write,
+    move(from: string, to: string) {
+      mkdirSync(dirname(join(root, to)), { recursive: true });
+      renameSync(join(root, from), join(root, to));
+    },
+    replace: (file: string, from: string, to: string) => write(file, readFileSync(join(root, file), 'utf8').replaceAll(from, to)),
+    check(remote: string) {
+      const report = checkRemote(root, remote.includes('/') ? join(root, remote) : remote, gitBase(root, 'HEAD'));
+      return {
+        broken: report.hosts.flatMap((host) => host.breakages.map(({ file, line }) => `${relative(root, file)}:${line}`)).sort(),
+        changed: report.exposes.filter(({ changed }) => changed).map(({ key }) => key),
+        causedBy: report.causedBy?.map((dir) => relative(root, dir)),
+      };
+    },
+  };
+}
+const unchanged = { broken: [], changed: [], causedBy: undefined };
+
+test('compares a remote that was moved with its old folder', (t) => {
+  // The types depend on a tsconfig and a source outside the remote, and the relative paths to them change with the move.
+  const { move, replace, check } = committed(t, {
+    'tsconfig.base.json': '{ "compilerOptions": { "strict": true } }',
+    'cart/tsconfig.json': readFileSync(join(shop, 'cart/tsconfig.json'), 'utf8').replace('"strict": true,', '').replace('{', '{ "extends": "../tsconfig.base.json",'),
+    'shared/price.ts': 'export interface Price { amount: number }',
+    'cart/src/formatPrice.ts': `import type { Price } from '../../shared/price';\nexport const formatPrice = (price: number | Price) => (price ? \`\${price} KRW\` : undefined);`,
+  });
+  move('cart', 'apps/cart');
+  replace('apps/cart/tsconfig.json', '../tsconfig.base.json', '../../tsconfig.base.json');
+  replace('apps/cart/src/formatPrice.ts', '../../shared', '../../../shared');
+  assert.deepEqual(check('cart'), unchanged);
+  replace('apps/cart/src/Button.tsx', 'label', 'text');
+  assert.deepEqual(check('cart'), { ...unchanged, broken: ['admin/src/Cart.tsx:3', 'shell/src/Header.tsx:3'], changed: ['Button'] });
+  replace('apps/cart/module-federation.config.ts', "'./useCart': './src/useCart.ts',", '');
+  assert.deepEqual(check('cart').broken, ['admin/src/Cart.tsx:3', 'shell/src/Header.tsx:3', 'shell/src/Total.tsx:2']);
+});
+
+test('does not match a remote with another folder when several share its name or the old folder is still a remote', (t) => {
+  const config = readFileSync(join(shop, 'cart/module-federation.config.ts'), 'utf8');
+  const button = readFileSync(join(shop, 'cart/src/Button.tsx'), 'utf8');
+  const copy = { 'other/cart/package.json': '{}', 'other/cart/module-federation.config.ts': config, 'other/cart/src/Button.tsx': button };
+  const shared = committed(t, copy);
+  shared.move('cart', 'apps/cart');
+  shared.replace('apps/cart/src/Button.tsx', 'label', 'text');
+  assert.deepEqual(shared.check('apps/cart'), unchanged);
+  // The one that stayed is still compared with its own folder.
+  shared.replace('other/cart/src/Button.tsx', 'label', 'title');
+  assert.deepEqual(shared.check('other/cart').changed, ['Button']);
+  // Only one is left, but it may be either of the two.
+  shared.move('other/cart', 'other/gone');
+  shared.replace('other/gone/module-federation.config.ts', "'cart'", "'gone'");
+  assert.deepEqual(shared.check('apps/cart'), unchanged);
+
+  const renamed = committed(t);
+  renamed.replace('cart/module-federation.config.ts', "'cart'", "'basket'");
+  for (const [file, text] of Object.entries(copy)) renamed.write(file, text.replaceAll('label', 'text'));
+  assert.deepEqual(renamed.check('other/cart'), unchanged);
+});
+
+test('compares another remote that a remote uses with its old folder when it was moved', (t) => {
+  const { move, replace, check } = committed(t, {
+    'ui/package.json': '{}',
+    'ui/vite.config.ts': `export default { plugins: [federation({ name: 'ui', exposes: { './Button': './src/Button.tsx' } })] };`,
+    'ui/src/Button.tsx': readFileSync(join(shop, 'cart/src/Button.tsx'), 'utf8'),
+    'cart/module-federation.config.ts': `export default { name: 'cart', exposes: { './Button': './src/Button.tsx' }, remotes: { ui: 'ui@x' } };`,
+    'cart/src/Button.tsx': `export { default } from 'ui/Button';`,
+  });
+  move('ui', 'apps/ui');
+  assert.deepEqual(check('cart'), unchanged);
+  replace('apps/ui/src/Button.tsx', 'label', 'text');
+  assert.deepEqual(check('cart'), { broken: ['admin/src/Cart.tsx:3', 'shell/src/Header.tsx:3'], changed: ['Button'], causedBy: ['apps/ui'] });
 });
 
 test('marks a remote outside the workspace as external and only finds its uses', () => {
