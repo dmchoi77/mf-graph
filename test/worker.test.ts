@@ -99,3 +99,21 @@ test('checks a remote again when another remote it uses is edited', async (t) =>
   const { reports } = await request({ files: [join(root, 'ui/size.ts')] });
   assert.deepEqual(reports.flatMap(({ remote, hosts }) => hosts.flatMap((host) => host.breakages.map(({ line }) => [remote, host.name, line]))), [['mid', 'top', 2]]);
 });
+
+test('keeps checking a remote after its last expose is removed', async (t) => {
+  const { root, request } = start(t, { git: true });
+  await request({});
+  const config = join(root, 'cart/module-federation.config.ts');
+  const text = readFileSync(config, 'utf8');
+  const result = async (next: string) => {
+    writeFileSync(config, next);
+    const { reports } = await request({ files: [config] });
+    return [reports.map(({ dir }) => dir), breakages(reports)];
+  };
+  const cart = join(root, 'cart');
+  assert.deepEqual(await result(text.replace(/exposes: \{[^}]*\}[^}]*\}/, 'exposes: {}')), [[cart], 7]);
+  assert.deepEqual(await result(text.replace(/exposes: \{[^}]*\}[^}]*\},/, '')), [[cart], 7]);
+  // Options that moved somewhere unreadable are not removed exposes.
+  assert.equal((await result("import { config } from 'shared-config';\nexport default config({ name: 'cart', ...config });"))[1], 0);
+  assert.deepEqual(await result(text), [[cart], 0]);
+});

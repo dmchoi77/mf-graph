@@ -39,10 +39,10 @@ const pending = new Set<string>();
 const shown = new Set<string>();
 const failures = new Map<string, Problem>();
 let running = false;
-let baseOverlay: Overlay | undefined;
+let baseOverlay: Overlay = new Map();
 
 const inside = (dir: string, file: string) => file.startsWith(`${dir}/`);
-const remotes = () => apps.filter((app) => app.exposes.size || app.isExternal);
+const remotes = () => apps.filter((app) => app.isRemote || app.isExternal);
 const contains = (remote: FederationApp, file: string) => {
   const sources = checker.sourcesOf(remote.dir);
   if (inside(remote.dir, file) || sources?.has(file)) return true;
@@ -54,8 +54,8 @@ const contains = (remote: FederationApp, file: string) => {
 
 process.on('message', (request: Request) => {
   const configChanged = !request.files || request.files.some(isConfigFile);
-  apps = checker.apps(undefined, !configChanged && !request.structural);
-  baseOverlay = undefined;
+  baseOverlay = base();
+  apps = checker.apps(undefined, !configChanged && !request.structural, baseOverlay);
   const hosts = new Map(remotes().map((remote) => [remote.dir, hostsOf(remote, apps)]));
   send({
     type: 'apps',
@@ -89,12 +89,11 @@ async function run() {
   for (const dir of pending) {
     if (shown.has(dir)) continue;
     shown.add(dir);
-    baseOverlay ??= base();
     check(dir, new Map());
     if (!baseOverlay.size) pending.delete(dir); // Nothing changed, so this is already the final result.
   }
   while (pending.size) {
-    const against = (baseOverlay ??= base());
+    const against = baseOverlay;
     // Show the result of a remote that was edited directly first.
     const edited = [...pending].find((dir) => [...against.keys()].some((file) => inside(dir, file)));
     const dir = edited ?? pending.values().next().value!;

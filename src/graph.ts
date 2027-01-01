@@ -38,7 +38,7 @@ export function buildGraph(apps: readonly AppIndex[], reports: ReadonlyMap<strin
   );
   const names = labels(apps);
   const nodes = apps
-    .filter((app) => app.exposes.length || app.remotes.length || app.isExternal || app.unreadable.length)
+    .filter((app) => app.exposes.length || app.remotes.length || app.isExternal || app.unreadable.length || edges.some(({ to }) => to === app.dir))
     .map(({ dir, stack, exposes, isExternal, unreadable }): GraphNode => {
       const changed = new Set(reports.get(dir)?.exposes.filter((expose) => expose.changed).map(({ key }) => key));
       const used = new Set(edges.filter(({ to }) => to === dir).flatMap(({ usages }) => usages?.map(({ expose }) => expose) ?? []));

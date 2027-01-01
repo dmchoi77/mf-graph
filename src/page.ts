@@ -136,7 +136,7 @@ function describe({ id, exposes, isExternal, unreadable }: GraphNode): string {
   if (broken) return text.brokenPlaces(broken);
   const changed = exposes.filter((expose) => expose.changed).length;
   if (changed) return text.typesChanged(changed);
-  if (!exposes.length && !isExternal) {
+  if (!exposes.length && !isExternal && !incoming.length) {
     const remotes = edges.filter(({ from }) => from === id).length;
     return !remotes && unreadable.length ? text.unknownRemotes : text.remotes(remotes);
   }
@@ -388,7 +388,7 @@ function renderDetail(node: GraphNode): Node[] {
   const outgoing = edges.filter(({ from }) => from === node.id);
   const back = element('button', 'back', text.back);
   back.onclick = () => select(undefined);
-  const roles = [...(node.exposes.length || node.isExternal ? ['remote'] : []), ...(outgoing.length ? ['host'] : [])];
+  const roles = [...(node.exposes.length || node.isExternal || incoming.length ? ['remote'] : []), ...(outgoing.length ? ['host'] : [])];
   const broken = reasons([...incoming, ...outgoing]);
   const nodes: Node[] = [
     back,

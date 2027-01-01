@@ -13,6 +13,8 @@ export interface FederationApp {
   entries: string[];
   /** Expose key (without './') → path written in the config. undefined if the value could not be read statically. */
   exposes: Map<string, string | undefined>;
+  /** Whether it exposes anything, now or at the base */
+  isRemote: boolean;
   /** Alias used in imports → remote name */
   remotes: Map<string, string>;
   /** Entries of exposes that could not be read statically */
@@ -45,21 +47,23 @@ export function findEntries(root: string, sys: ts.System): string[] {
 /**
  * Collects the MF options from bundler configs and the files they import by relative path. The configs are not executed.
  * With remoteAlias ('@remote/{name}'), every remote in the workspace is also linked by that alias.
+ * With before, the apps at the base, a remote whose exposes were all removed is still a remote.
  */
-export function loadApps(root: string, entries: readonly string[], sys: ts.System, remoteAlias?: string): FederationApp[] {
+export function loadApps(root: string, entries: readonly string[], sys: ts.System, remoteAlias?: string, before: readonly FederationApp[] = []): FederationApp[] {
   const apps = new Map<string, FederationApp>();
   const unnamed: FederationApp[] = [];
   for (const entry of entries) {
     const dir = appDir(entry, root, sys);
     const nuxt = /^nuxt\./i.test(basename(entry)) ? readNuxt(entry, dir, sys) : undefined;
-    for (const config of [...collectConfigs(entry, sys), ...(nuxt?.configs ?? [])]) {
+    const names = before.filter((app) => app.isRemote && app.dir === dir).map(({ name }) => name);
+    for (const config of [...collectConfigs(entry, sys, names), ...(nuxt?.configs ?? [])]) {
       const nameNode = property(config, 'name');
       const name = nameNode ? stringValue(nameNode) : nuxt && 'remote'; // The default name of the Nuxt module
       const key = `${dir}\0${name}`;
       const known = name === undefined ? undefined : apps.get(key);
       const app: FederationApp = known ?? {
         name: name ?? basename(dir), nameGuessed: name === undefined, namePattern: nameNode && name === undefined ? namePattern(nameNode) : undefined, dir, root,
-        entries: [], exposes: new Map(), remotes: new Map(), unreadable: [], unreadableRemotes: [], isHost: false,
+        entries: [], exposes: new Map(), isRemote: false, remotes: new Map(), unreadable: [], unreadableRemotes: [], isHost: false,
       };
       if (!app.entries.includes(entry)) app.entries.push(entry);
       readConfig(config, app);
@@ -85,7 +89,8 @@ export function loadApps(root: string, entries: readonly string[], sys: ts.Syste
     target.isHost ||= app.isHost;
   }
   const found = [...apps.values()];
-  const remotes = found.filter((app) => app.exposes.size);
+  for (const app of found) app.isRemote = app.exposes.size > 0 || before.some((other) => other.isRemote && other.name === app.name && other.dir === app.dir);
+  const remotes = found.filter((app) => app.isRemote);
   for (const app of found) {
     app.unreadable = [...new Set(app.unreadable)];
     app.unreadableRemotes = remoteAlias ? [] : [...new Set(app.unreadableRemotes)];
@@ -97,7 +102,7 @@ export function loadApps(root: string, entries: readonly string[], sys: ts.Syste
 
 /** The remote that this name can be computed from. An exact name comes first; if several patterns match, do not guess. */
 export function remoteNamed(name: string, apps: readonly FederationApp[]): FederationApp | undefined {
-  const remotes = apps.filter((app) => app.exposes.size);
+  const remotes = apps.filter((app) => app.isRemote);
   const exact = remotes.find((app) => app.name === name);
   const similar = exact ? [] : remotes.filter((app) => app.namePattern?.test(name));
   return exact ?? (similar.length === 1 ? similar[0] : undefined);
@@ -105,11 +110,11 @@ export function remoteNamed(name: string, apps: readonly FederationApp[]): Feder
 
 /** Remotes that hosts use but the workspace does not have */
 export function externalRemotes(apps: readonly FederationApp[], root: string): FederationApp[] {
-  const known = new Set(apps.filter((app) => app.exposes.size).map(({ name }) => name));
+  const known = new Set(apps.filter((app) => app.isRemote).map(({ name }) => name));
   const names = new Set(apps.flatMap((app) => [...app.remotes.values()]).filter((name) => !known.has(name)));
   return [...names].map((name) => ({
     name, nameGuessed: false, dir: `external:${name}`, root,
-    entries: [], exposes: new Map(), remotes: new Map(), unreadable: [], unreadableRemotes: [], isHost: false, isExternal: true,
+    entries: [], exposes: new Map(), isRemote: false, remotes: new Map(), unreadable: [], unreadableRemotes: [], isHost: false, isExternal: true,
   }));
 }
 
@@ -176,16 +181,18 @@ function appDir(entry: string, root: string, sys: ts.System): string {
   return dirname(entry);
 }
 
-function collectConfigs(path: string, sys: ts.System, seen = new Set<string>()): ts.ObjectLiteralExpression[] {
+/** Objects with exposes or remotes. An object with neither also counts if it still has one of names, unless a spread may hide them. */
+function collectConfigs(path: string, sys: ts.System, names: readonly string[], seen = new Set<string>()): ts.ObjectLiteralExpression[] {
   if (seen.has(path)) return [];
   seen.add(path);
   const text = sys.readFile(path);
   if (text === undefined) return [];
   const configs: ts.ObjectLiteralExpression[] = [];
-  if (/\b(exposes|remotes)\b/.test(text)) {
+  if (/\b(exposes|remotes)\b/.test(text) || names.some((name) => text.includes(name))) {
     const visit = (node: ts.Node): void => {
-      if (ts.isObjectLiteralExpression(node) && (property(node, 'exposes') || property(node, 'remotes'))) configs.push(node);
-      else ts.forEachChild(node, visit);
+      if (ts.isObjectLiteralExpression(node) && (property(node, 'exposes') || property(node, 'remotes'))) return void configs.push(node);
+      if (ts.isObjectLiteralExpression(node) && isEmptied(node, names)) configs.push(node);
+      ts.forEachChild(node, visit);
     };
     visit(ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true));
   }
@@ -193,9 +200,16 @@ function collectConfigs(path: string, sys: ts.System, seen = new Set<string>()):
   for (const { fileName } of ts.preProcessFile(text, true, true).importedFiles) {
     if (!fileName.startsWith('.')) continue;
     const resolved = ts.resolveModuleName(fileName, path, options, sys).resolvedModule?.resolvedFileName;
-    if (resolved && !resolved.endsWith('.d.ts')) configs.push(...collectConfigs(resolved, sys, seen));
+    if (resolved && !resolved.endsWith('.d.ts')) configs.push(...collectConfigs(resolved, sys, names, seen));
   }
   return configs;
+}
+
+function isEmptied(node: ts.ObjectLiteralExpression, names: readonly string[]): boolean {
+  const name = names.length ? property(node, 'name') : undefined;
+  // Nested objects such as output.library or a list of apps can have the same name.
+  const isNested = ts.isPropertyAssignment(node.parent) || ts.isArrayLiteralExpression(node.parent);
+  return !!name && names.includes(stringValue(name) ?? '') && !isNested && !node.properties.some(ts.isSpreadAssignment);
 }
 
 function readConfig(config: ts.ObjectLiteralExpression, app: FederationApp) {

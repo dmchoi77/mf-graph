@@ -139,6 +139,8 @@ test('infers computed remotes from the imports in the host, and uses remoteAlias
   // Inference must not change when an expose is gone.
   replace('cart/module-federation.config.ts', "'./Button'", "'./Btn'");
   assert.deepEqual(places(), ['shell/src/remotes.ts:3']);
+  replace('cart/module-federation.config.ts', /exposes: \{[^}]*\}[^}]*\}/, 'exposes: {}');
+  assert.ok(places().includes('shell/src/remotes.ts:3'));
 });
 
 test('warns that issues may be missed when a package of the host cannot be found', () => {
