@@ -1,7 +1,16 @@
 {
   "name": "mf-graph",
   "version": "0.1.0",
-  "private": true,
+  "description": "Module Federation의 host와 remote 연결, 지금 변경으로 생긴 호환성 문제를 브라우저에서 보여줍니다.",
+  "keywords": [
+    "module-federation",
+    "microfrontend",
+    "graph",
+    "webpack",
+    "rspack",
+    "vite",
+    "cli"
+  ],
   "bin": {
     "mf-graph": "./dist/serve.js"
   },
@@ -18,15 +27,17 @@
     "typecheck": "tsc -p .",
     "start": "pnpm build && node dist/serve.js",
     "test": "pnpm build && node --test test/*.test.ts",
-    "build": "rm -rf dist && esbuild src/worker.ts --bundle --platform=node --target=node20 --format=cjs --outdir=dist --out-extension:.js=.cjs --log-level=warning && esbuild src/serve.ts --bundle --platform=node --target=node20.11 --format=esm --outdir=dist --log-level=warning && esbuild src/page.ts src/page.css --bundle --platform=browser --target=chrome123,safari17.5,firefox120 --outdir=dist --log-level=warning && cp node_modules/typescript/lib/lib.*.d.ts dist/ && cp node_modules/typescript/LICENSE.txt dist/TypeScript-LICENSE.txt"
+    "build": "rm -rf dist && rolldown -c && cp src/page.css dist/ && cp node_modules/typescript/lib/lib.*.d.ts dist/ && cp node_modules/typescript/LICENSE.txt dist/TypeScript-LICENSE.txt && cp node_modules/typescript/ThirdPartyNoticeText.txt dist/TypeScript-ThirdPartyNotices.txt",
+    "lint": "oxlint --deny-warnings",
+    "prepack": "pnpm build"
   },
   "devDependencies": {
     "@module-federation/runtime": "^2.9.7",
     "@types/node": "^22.20.8",
     "@types/react": "^19.3.4",
-    "esbuild": "^0.28.2",
+    "oxlint": "^1.100.0",
     "react": "^19.3.1",
+    "rolldown": "^1.6.0",
     "typescript": "6.0.3"
-  },
-  "description": "Module Federation의 host와 remote 연결, 지금 변경으로 생긴 호환성 문제를 브라우저에서 보여줍니다."
+  }
 }

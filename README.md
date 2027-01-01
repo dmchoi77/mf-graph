@@ -15,40 +15,13 @@ remote의 타입을 바꿔도 host의 타입 검사는 통과하고, 문제는 �
 
 ## 시작하기
 
-Node.js 22.18 이상과 pnpm이 필요하다. 아직 npm에 배포하지 않아 이 저장소에서 실행한다.
+Node.js 20.11 이상이 필요하다. 살펴볼 프로젝트에서 실행한다.
 
 ```sh
-pnpm install
-pnpm start /path/to/project
+npx mf-graph
 ```
 
-브라우저가 열리고, 파일을 저장하거나 커밋할 때마다 화면이 갱신된다.
-
-<details>
-<summary>프로젝트에 설치해서 쓰기</summary>
-
-이 저장소에서 패키지를 만든다. `pnpm pack`은 빌드하지 않으므로 `pnpm build`를 먼저 실행한다.
-
-```sh
-pnpm build && pnpm pack
-```
-
-대상 프로젝트의 `package.json`에 추가하고 설치한다. 설치한 뒤에는 Node.js 20.11 이상이면 된다.
-
-```json
-{
-  "devDependencies": {
-    "mf-graph": "file:/path/to/mf-graph-0.1.0.tgz"
-  }
-}
-```
-
-```sh
-pnpm install
-pnpm mf-graph
-```
-
-</details>
+브라우저가 열리고, 파일을 저장하거나 커밋할 때마다 화면이 갱신된다. 프로젝트에 설치해 두려면 `npm install -D mf-graph`를 쓴다.
 
 ## 사용법
 
@@ -57,8 +30,6 @@ mf-graph                       # 현재 git 저장소
 mf-graph --base origin/main    # main과 갈라진 뒤의 변경을 비교
 mf-graph --editor cursor       # 경로를 누르면 Cursor에서 열기
 ```
-
-`pnpm start` 뒤에도 같은 옵션을 쓸 수 있다.
 
 | 옵션 | 설명 |
 |---|---|
@@ -123,8 +94,12 @@ mf-graph --editor cursor       # 경로를 누르면 Cursor에서 열기
 
 ## 개발
 
+Node.js 22.18 이상과 pnpm이 필요하다.
+
 ```sh
+pnpm start <폴더>  # 빌드 후 실행. 위의 옵션을 그대로 쓸 수 있다.
 pnpm test         # 빌드 후 전체 테스트
+pnpm lint
 pnpm typecheck
 pnpm check <폴더> <remote> [--base <ref>]    # 브라우저 없이 remote 하나를 검사
 ```
