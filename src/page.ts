@@ -1,5 +1,6 @@
 import type { Location } from './check.ts';
 import { layout, overview, type Graph, type GraphEdge, type GraphNode } from './graph.ts';
+import { ICONS } from './icons.ts';
 
 /** 로컬 서버가 보내는 화면 내용. 경로는 이 컴퓨터의 실제 경로다. */
 export interface ViewState {
@@ -18,10 +19,20 @@ const ROW = 72;
 const NODE_HEIGHT = 62;
 const MIN_GAP = 96;
 const MAX_GAP = 320;
+/** 이만큼 움직여야 누르기가 아니라 끌기로 본다. */
+const DRAG_START = 4;
 
 const [summary, graphBox, detail] = ['summary', 'graph', 'detail'].map((id) => document.getElementById(id)!) as [HTMLElement, HTMLElement, HTMLElement];
 let view: ViewState | undefined;
 let selected = sessionStorage.getItem('selected') ?? undefined;
+let hovered: string | undefined;
+let isDragging = false;
+
+interface Point { x: number; y: number }
+/** 끌어서 옮긴 거리. 화면 크기나 앱 구성이 바뀌어도 자동 배치를 기준으로 유지된다. */
+const offsets = JSON.parse(localStorage.getItem('offsets') ?? '{}') as Record<string, Point>;
+const positions = new Map<string, Point>();
+let nodeWidth = 0;
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', ...children: (Node | string)[]): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
@@ -29,6 +40,22 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', 
   node.append(...children);
   return node;
 }
+function shape<K extends keyof SVGElementTagNameMap>(tag: K, attributes: Record<string, string | number>, ...children: Node[]): SVGElementTagNameMap[K] {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, String(value));
+  node.append(...children);
+  return node;
+}
+/** 'React 19'의 로고. 로고가 없으면 머리글자를 보여준다. */
+function icon(label: string, className = '') {
+  const name = label.replace(/ \d+$/, '');
+  const { color, path } = ICONS[name] ?? {};
+  const box = element('span', `icon ${className}`, path ? shape('svg', { viewBox: '0 0 24 24' }, shape('path', { d: path })) : name[0]!.toUpperCase());
+  box.setAttribute('aria-hidden', 'true');
+  if (color) box.style.setProperty('--brand', color);
+  return box;
+}
+const appIcon = ({ name, stack }: GraphNode, className = '') => icon(stack[0] ?? name, className);
 function select(id: string | undefined) {
   selected = id;
   if (id) sessionStorage.setItem('selected', id);
@@ -40,7 +67,8 @@ function select(id: string | undefined) {
   const node = graphBox.querySelector<HTMLElement>('.node.selected');
   if (node && (node.offsetTop < box.scrollTop || node.offsetTop + NODE_HEIGHT + PADDING > box.scrollTop + box.clientHeight)) box.scrollTop = node.offsetTop - box.clientHeight / 2;
 }
-const nameOf = (id: string) => view!.graph.nodes.find((node) => node.id === id)!.name;
+const nodeOf = (id: string) => view!.graph.nodes.find((node) => node.id === id)!;
+const nameOf = (id: string) => nodeOf(id).name;
 const sum = (edges: readonly GraphEdge[], count: (edge: GraphEdge) => number) => edges.reduce((total, edge) => total + count(edge), 0);
 function groupBy<T>(items: readonly T[], keyOf: (item: T) => string): Map<string, T[]> {
   const groups = new Map<string, T[]>();
@@ -64,13 +92,20 @@ function renderSummary(broken: GraphEdge[]) {
   const remotes = [...new Set(broken.map(({ to }) => to))];
   const cause = remotes.length === 1 ? nameOf(remotes[0]!) : `remote ${remotes.length}개`;
   const apps = new Set(broken.map(({ from }) => from)).size;
+  const isChecked = graph.nodes.some(({ exposes, isExternal }) => exposes.length && !isExternal);
   const title = broken.length
     ? `${cause} 변경으로 ${apps}개 앱, ${sum(broken, ({ breakages }) => breakages.length)}곳이 깨집니다`
-    : graph.nodes.length ? (busy ? '검사하는 중입니다' : graph.nodes.some(({ exposes, isExternal }) => exposes.length && !isExternal) ? '깨진 곳이 없습니다' : '이 저장소에는 검사할 remote가 없습니다') : busy ? 'Module Federation 설정을 찾는 중입니다' : 'Module Federation 설정을 찾지 못했습니다';
+    : graph.nodes.length ? (busy ? '검사하는 중입니다' : isChecked ? '깨진 곳이 없습니다' : '이 저장소에는 검사할 remote가 없습니다') : busy ? 'Module Federation 설정을 찾는 중입니다' : 'Module Federation 설정을 찾지 못했습니다';
   document.title = broken.length ? title : 'Module Federation';
-  const status = element('span', `status ${busy ? 'busy' : broken.length ? 'broken' : ''}`);
+  const status = element('span', `status ${busy ? 'busy' : broken.length ? 'broken' : isChecked && !problems.length ? 'ok' : ''}`);
   // 검사 중에는 화면을 자주 다시 그리므로 회전이 처음으로 돌아가지 않게 한다.
   status.style.animationDelay = `-${performance.now() % 1000}ms`;
+  const reset = element('button', 'reset', '배치 초기화');
+  reset.onclick = () => {
+    for (const { id } of graph.nodes) delete offsets[id];
+    localStorage.setItem('offsets', JSON.stringify(offsets));
+    render();
+  };
   const legend = (className: string, text: string) => element('span', '', element('i', className), text);
   summary.replaceChildren(
     status,
@@ -78,6 +113,7 @@ function renderSummary(broken: GraphEdge[]) {
     ...(graph.nodes.length
       ? [
           element('span', 'dim', `${busy && broken.length ? '검사하는 중, ' : ''}비교 기준 ${base}`),
+          ...(graph.nodes.some(({ id }) => offsets[id]) ? [reset] : []),
           element('div', 'legend dim', legend('', '사용 (굵을수록 많음)'), legend('unused', '설정만 있음'), legend('broken', '깨짐')),
         ]
       : []),
@@ -105,72 +141,144 @@ function renderGraph() {
   const columns = layout(view!.graph);
   const gaps = Math.max(columns.length - 1, 1);
   const available = graphBox.parentElement!.clientWidth - 2 * PADDING;
-  const width = Math.max(110, Math.min(260, Math.floor((available - gaps * MIN_GAP) / Math.max(columns.length, 1))));
-  const gap = Math.max(MIN_GAP, Math.min(MAX_GAP, (available - columns.length * width) / gaps));
-  const total = Math.max(columns.length, 1) * width + (columns.length - 1) * gap;
+  nodeWidth = Math.max(110, Math.min(310, Math.floor((available - gaps * MIN_GAP) / Math.max(columns.length, 1))));
+  const gap = Math.max(MIN_GAP, Math.min(MAX_GAP, (available - columns.length * nodeWidth) / gaps));
+  const left = Math.max(0, (available - columns.length * nodeWidth - (columns.length - 1) * gap) / 2);
   const rows = Math.max(0, ...columns.map((ids) => ids.length));
-  graphBox.style.width = `${total}px`;
-  graphBox.style.height = rows ? `${TOP + rows * ROW - (ROW - NODE_HEIGHT)}px` : '0';
+  graphBox.classList.toggle('compact', nodeWidth < 190);
 
-  const positions = new Map<string, { x: number; y: number }>();
+  positions.clear();
   const hosts = new Set(edges.map(({ from }) => from));
   const headings = columns.map((ids, index) => {
-    const x = index * (width + gap);
-    ids.forEach((id, row) => positions.set(id, { x, y: TOP + ((rows - ids.length) * ROW) / 2 + row * ROW }));
-    const heading = element('div', 'heading', index === 0 && ids.some((id) => hosts.has(id)) ? 'host' : index <= 1 ? 'remote' : 'remote가 쓰는 remote');
-    if (index <= 1) heading.append(element('span', '', heading.textContent === 'host' ? '가져다 쓰는 앱' : '내보내는 앱'));
+    const x = left + index * (nodeWidth + gap);
+    ids.forEach((id, row) => {
+      const offset = offsets[id] ?? { x: 0, y: 0 };
+      positions.set(id, inside({ x: x + offset.x, y: TOP + ((rows - ids.length) * ROW) / 2 + row * ROW + offset.y }));
+    });
+    const role = index === 0 && ids.some((id) => hosts.has(id)) ? 'host' : 'remote';
+    const heading = element('div', `heading ${role}`, index <= 1 ? role : 'remote가 쓰는 remote');
+    if (index <= 1) heading.append(element('span', '', role === 'host' ? '가져다 쓰는 앱' : '내보내는 앱'));
     heading.style.left = `${x}px`;
-    heading.style.width = `${width}px`;
     return heading;
   });
 
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.setAttribute('aria-hidden', 'true');
-  const badges: HTMLElement[] = [];
-  const near = new Set([selected]);
-  // 깨진 선이 다른 선에 가리지 않게 마지막에 그린다.
-  for (const edge of edges.toSorted((a, b) => Number(!!a.breakages.length) - Number(!!b.breakages.length))) {
-    const from = positions.get(edge.from)!;
-    const to = positions.get(edge.to)!;
-    // 서로를 remote로 쓰면 두 선을 위아래로 벌려 숫자까지 겹치지 않게 한다.
-    const back = to.x < from.x;
-    const mutual = edges.some((other) => other.from === edge.to && other.to === edge.from);
-    const center = NODE_HEIGHT / 2 + (mutual ? (back ? 11 : -11) : 0);
-    const [x1, y1] = [back ? from.x : from.x + width, from.y + center];
-    const [x2, y2] = [back ? to.x + width : to.x, to.y + center];
-    const middle = (x1 + x2) / 2;
-    const isBroken = edge.breakages.length > 0;
-    const related = selected !== undefined && (edge.from === selected || edge.to === selected);
-    if (related) near.add(edge.from).add(edge.to);
-    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    path.setAttribute('d', `M${x1} ${y1}C${middle} ${y1} ${middle} ${y2} ${x2} ${y2}`);
-    path.setAttribute('class', [isBroken && 'broken', edge.usages?.length === 0 && 'unused', related ? 'related' : selected && 'faded'].filter(Boolean).join(' '));
-    // 1곳은 1.5px, 10곳은 4.5px
-    path.style.strokeWidth = `${Math.min(6, 1.5 + Math.sqrt(Math.max(0, (edge.usages?.length ?? 1) - 1)))}px`;
-    svg.append(path);
-    const count = isBroken ? edge.breakages.length : edge.usages?.length;
-    if (count !== undefined && (related || (!selected && isBroken))) {
-      const badge = element('span', `badge${isBroken ? ' broken' : ''}`, String(count));
-      badge.style.left = `${middle}px`;
-      badge.style.top = `${(y1 + y2) / 2}px`;
-      badges.push(badge);
-    }
-  }
-
+  const near = new Set([selected, ...edges.flatMap(({ from, to }) => (from === selected || to === selected ? [from, to] : []))]);
   const buttons = nodes.map((node) => {
     const { id, name, stack, exposes, isExternal } = node;
     const count = sum(edges.filter(({ to }) => to === id), ({ breakages }) => breakages.length);
-    const button = element('button', ['node', isExternal && 'external', count ? 'broken' : exposes.some(({ changed }) => changed) && 'changed', id === selected ? 'selected' : selected && !near.has(id) && 'faded'].filter(Boolean).join(' '), element('span', 'name', name), ...(stack.length ? [element('span', 'stack', stack.join(' · '))] : []), element('span', 'meta', describe(node)));
+    const tools = stack.flatMap((label, index) => (index ? [' · ', icon(label), label] : [label]));
+    const button = element(
+      'button', ['node', isExternal && 'external', count ? 'broken' : exposes.some(({ changed }) => changed) && 'changed', id === selected ? 'selected' : selected && !near.has(id) && 'faded'].filter(Boolean).join(' '),
+      appIcon(node, 'tile'),
+      element('span', 'body', element('span', 'name', name), ...(stack.length ? [element('span', 'stack', ...tools)] : []), element('span', 'meta', describe(node))),
+    );
     const { x, y } = positions.get(id)!;
-    Object.assign(button.style, { left: `${x}px`, top: `${y}px`, width: `${width}px` });
+    Object.assign(button.style, { left: `${x}px`, top: `${y}px`, width: `${nodeWidth}px` });
     button.dataset.id = id;
     button.title = `${name}${count ? `: ${count}곳 깨짐` : ''}\n${stack.length ? `${stack.join(' · ')}\n` : ''}${isExternal ? '이 저장소에서 찾지 못한 remote' : id}`;
     button.setAttribute('aria-pressed', String(id === selected));
-    button.onclick = () => select(id === selected ? undefined : id);
+    button.onclick = () => !isDragging && select(id === selected ? undefined : id);
+    button.onpointerdown = (event) => startDrag(event, button, id);
     return button;
   });
-  graphBox.replaceChildren(svg, ...headings, ...buttons, ...badges);
+  const lines = shape('svg', { 'aria-hidden': 'true' });
+  const badges = element('div', 'badges');
+  drawEdges = () => renderEdges(lines, badges);
+  drawEdges();
+  graphBox.replaceChildren(lines, ...headings, ...buttons, badges);
+  fitCanvas();
   buttons.find((button) => button.dataset.id === focused)?.focus({ preventScroll: true });
+}
+let drawEdges = () => {};
+
+/** 왼쪽과 위로는 스크롤할 수 없으므로 그쪽으로는 나가지 않게 한다. */
+const inside = ({ x, y }: Point): Point => ({ x: Math.max(0, x), y: Math.max(TOP, y) });
+
+/** 옮긴 노드까지 스크롤할 수 있게 한다. */
+function fitCanvas() {
+  const points = [...positions.values()];
+  graphBox.style.width = `${Math.max(graphBox.parentElement!.clientWidth - 2 * PADDING, ...points.map(({ x }) => x + nodeWidth))}px`;
+  graphBox.style.height = `${Math.max(0, ...points.map(({ y }) => y + NODE_HEIGHT))}px`;
+}
+
+function startDrag(event: PointerEvent, button: HTMLElement, id: string) {
+  // 터치는 화면 스크롤에 쓴다.
+  if (event.button !== 0 || event.pointerType === 'touch') return;
+  const start = positions.get(id)!;
+  const origin = graphBox.getBoundingClientRect();
+  const grab = { x: event.clientX - origin.left - start.x, y: event.clientY - origin.top - start.y };
+  button.setPointerCapture(event.pointerId);
+  button.onpointermove = ({ clientX, clientY }) => {
+    const { left, top } = graphBox.getBoundingClientRect();
+    const point = inside({ x: clientX - left - grab.x, y: clientY - top - grab.y });
+    if (!isDragging && Math.hypot(point.x - start.x, point.y - start.y) < DRAG_START) return;
+    isDragging = true;
+    button.classList.add('dragging');
+    positions.set(id, point);
+    Object.assign(button.style, { left: `${point.x}px`, top: `${point.y}px` });
+    drawEdges();
+    fitCanvas();
+  };
+  button.onlostpointercapture = () => {
+    button.onpointermove = button.onlostpointercapture = null;
+    if (!isDragging) return;
+    const end = positions.get(id)!;
+    const before = offsets[id] ?? { x: 0, y: 0 };
+    offsets[id] = { x: before.x + end.x - start.x, y: before.y + end.y - start.y };
+    localStorage.setItem('offsets', JSON.stringify(offsets));
+    // 곧이어 오는 click을 누르기로 처리하지 않도록 그다음에 끝낸다. 끄는 동안 온 변경도 이때 그린다.
+    setTimeout(() => {
+      isDragging = false;
+      render();
+    });
+  };
+}
+
+function renderEdges(lines: SVGSVGElement, badges: HTMLElement) {
+  const { edges } = view!.graph;
+  const active = selected ?? hovered;
+  const isRelated = ({ from, to }: GraphEdge) => from === active || to === active;
+  const marks: HTMLElement[] = [];
+  // 깨진 선과 고른 앱의 선이 다른 선에 가리지 않게 마지막에 그린다.
+  const order = (edge: GraphEdge) => Number(edge.breakages.length > 0) * 2 + Number(isRelated(edge));
+  const groups = edges.toSorted((a, b) => order(a) - order(b)).map((edge, index) => {
+    const from = positions.get(edge.from)!;
+    const to = positions.get(edge.to)!;
+    // 서로를 remote로 쓰면 두 선을 위아래로 벌려 숫자까지 겹치지 않게 한다.
+    const back = to.x < from.x || (to.x === from.x && edge.to < edge.from);
+    const mutual = edges.some((other) => other.from === edge.to && other.to === edge.from);
+    const shift = mutual ? (back ? 11 : -11) : 0;
+    // 마주 보는 옆면을 잇고, 위아래로 놓여 있으면 아랫면과 윗면을 잇는다.
+    const isStacked = Math.abs(to.x - from.x) < nodeWidth;
+    const isUp = to.y < from.y;
+    const [x1, y1] = isStacked ? [from.x + nodeWidth / 2 + shift, from.y + (isUp ? 0 : NODE_HEIGHT)] : [from.x + (back ? 0 : nodeWidth), from.y + NODE_HEIGHT / 2 + shift];
+    const [x2, y2] = isStacked ? [to.x + nodeWidth / 2 + shift, to.y + (isUp ? NODE_HEIGHT : 0)] : [to.x + (back ? nodeWidth : 0), to.y + NODE_HEIGHT / 2 + shift];
+    const [middleX, middleY] = [(x1 + x2) / 2, (y1 + y2) / 2];
+    const d = `M${x1} ${y1}C${isStacked ? `${x1} ${middleY} ${x2} ${middleY}` : `${middleX} ${y1} ${middleX} ${y2}`} ${x2} ${y2}`;
+
+    const isBroken = edge.breakages.length > 0;
+    const related = isRelated(edge);
+    const count = isBroken ? edge.breakages.length : edge.usages?.length;
+    if (count !== undefined && (related || (!active && isBroken))) {
+      const badge = element('span', `badge${isBroken ? ' broken' : ''}`, String(count));
+      badge.style.left = `${middleX}px`;
+      badge.style.top = `${middleY}px`;
+      marks.push(badge);
+    }
+    // 1곳은 1.5px, 10곳은 4.5px
+    const width = Math.min(6, 1.5 + Math.sqrt(Math.max(0, (edge.usages?.length ?? 1) - 1)));
+    const line = shape('path', { d, 'stroke-width': related ? Math.max(2.5, width) : width, ...(isBroken ? {} : { stroke: `url(#edge-${index})` }) });
+    return shape(
+      'g', { class: [isBroken && 'broken', edge.usages?.length === 0 && 'unused', related ? 'related' : active && 'faded'].filter(Boolean).join(' ') },
+      shape('linearGradient', { id: `edge-${index}`, gradientUnits: 'userSpaceOnUse', x1, y1, x2, y2 }, shape('stop', { class: 'host' }), shape('stop', { class: 'remote', offset: 1 })),
+      line,
+      ...(related && edge.usages?.length ? [shape('path', { d, class: 'flow' })] : []),
+      shape('circle', { class: 'host', cx: x1, cy: y1, r: 4.5 }),
+      shape('circle', { class: 'remote', cx: x2, cy: y2, r: 4.5 }),
+    );
+  });
+  lines.replaceChildren(...groups);
+  badges.replaceChildren(...marks);
 }
 
 function openLink(location: Location, className: string, text: string) {
@@ -208,7 +316,7 @@ const section = (title: string, tags: Node[], ...children: Node[]) => element('s
 
 /** 누르면 앱을 고르는 줄. share를 주면 그 비율만큼 막대를 그린다. */
 function appRow(id: string, note: string, { title = nameOf(id), share, isBroken }: { title?: string; share?: number; isBroken?: boolean } = {}) {
-  const row = element('button', `row${isBroken ? ' broken' : ''}`, element('span', 'name', title), element('span', 'note-text', note));
+  const row = element('button', `row${isBroken ? ' broken' : ''}`, appIcon(nodeOf(id)), element('span', 'name', title), element('span', 'note-text', note));
   if (share !== undefined) {
     const bar = element('span', 'bar');
     bar.style.width = `${share * 100}%`;
@@ -259,7 +367,8 @@ function renderDetail(node: GraphNode): Node[] {
   const broken = reasons([...incoming, ...outgoing]);
   const nodes: Node[] = [
     back,
-    element('h2', '', node.name, ...[...roles, ...node.stack].map((text) => element('span', 'note', text))),
+    element('h2', '', appIcon(node, 'tile'), node.name),
+    element('div', 'tags', ...roles.map((role) => element('span', `note ${role}`, role)), ...node.stack.map((label) => element('span', 'note', icon(label), label))),
     ...(node.isExternal ? [element('p', 'dim', '이 저장소에서 찾지 못한 remote입니다. 사용처만 보여주고 깨짐은 검사하지 않습니다.')] : []),
     ...(broken.length ? [element('section', 'broken', ...broken)] : []),
   ];
@@ -294,9 +403,16 @@ function renderDetail(node: GraphNode): Node[] {
 
 function receive(state: ViewState) {
   view = state;
-  render();
+  if (!isDragging) render();
 }
-new ResizeObserver(() => view && renderGraph()).observe(graphBox.parentElement!);
+const hover = (id: string | undefined) => {
+  if (id === hovered || isDragging) return;
+  hovered = id;
+  if (!selected) drawEdges();
+};
+graphBox.onpointerover = ({ target }) => hover((target as Element).closest<HTMLElement>('.node')?.dataset.id);
+graphBox.onpointerleave = () => hover(undefined);
+new ResizeObserver(() => view && !isDragging && renderGraph()).observe(graphBox.parentElement!);
 const events = new EventSource('/events');
 events.onmessage = ({ data }) => receive(JSON.parse(data) as ViewState);
 // 다시 실행하면 자동으로 이어진다.
