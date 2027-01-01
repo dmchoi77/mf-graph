@@ -21,12 +21,14 @@ export interface FederationApp {
   unreadableRemotes: string[];
   /** 설정에 remotes가 있는지 */
   isHost: boolean;
+  /** Nuxt 앱이면 설정에 적힌 remote alias → remoteComponents에 적힌 expose */
+  nuxtRemotes?: Map<string, string[]>;
   /** host의 설정에만 있고 workspace에서 찾지 못한 remote. 소스가 없어 사용처만 알 수 있다. */
   isExternal?: boolean;
 }
 
 const SCRIPT_EXTENSIONS = ['.ts', '.mts', '.cts', '.js', '.mjs', '.cjs'];
-const CONFIG_NAME = /^(.*(webpack|rspack).*|(rsbuild|vite|next|modern|astro|module-?federation)\.config.*)\.[cm]?[jt]s$/i;
+const CONFIG_NAME = /^(.*(webpack|rspack).*|(rsbuild|vite|next|nuxt|modern|astro|module-?federation)\.config.*)\.[cm]?[jt]s$/i;
 
 /** 바뀌면 앱 구성이나 타입 해석이 통째로 달라질 수 있는 파일 */
 export function isConfigFile(path: string): boolean {
@@ -49,9 +51,10 @@ export function loadApps(root: string, entries: readonly string[], sys: ts.Syste
   const unnamed: FederationApp[] = [];
   for (const entry of entries) {
     const dir = appDir(entry, root, sys);
-    for (const config of collectConfigs(entry, sys)) {
+    const nuxt = /^nuxt\./i.test(basename(entry)) ? readNuxt(entry, dir, sys) : undefined;
+    for (const config of [...collectConfigs(entry, sys), ...(nuxt?.configs ?? [])]) {
       const nameNode = property(config, 'name');
-      const name = nameNode && stringValue(nameNode);
+      const name = nameNode ? stringValue(nameNode) : nuxt && 'remote'; // Nuxt 모듈의 기본 이름
       const key = `${dir}\0${name}`;
       const known = name === undefined ? undefined : apps.get(key);
       const app: FederationApp = known ?? {
@@ -60,6 +63,7 @@ export function loadApps(root: string, entries: readonly string[], sys: ts.Syste
       };
       if (!app.entries.includes(entry)) app.entries.push(entry);
       readConfig(config, app);
+      nuxt?.apply(app);
       if (name === undefined) unnamed.push(app);
       else apps.set(key, app);
     }
@@ -75,6 +79,7 @@ export function loadApps(root: string, entries: readonly string[], sys: ts.Syste
     for (const [key, path] of app.exposes) target.exposes.set(key, path);
     for (const [alias, name] of app.remotes) target.remotes.set(alias, name);
     target.namePattern ??= app.namePattern;
+    target.nuxtRemotes ??= app.nuxtRemotes;
     target.unreadable.push(...app.unreadable);
     target.unreadableRemotes.push(...app.unreadableRemotes);
     target.isHost ||= app.isHost;
@@ -114,6 +119,7 @@ const LIBRARIES: Record<string, string> = {
 /** [이름, 설정 파일 이름, 패키지]. 다른 도구를 감싸는 것이 앞에 온다. */
 const TOOLS: [string, RegExp, string][] = [
   ['Next.js', /^next\./i, 'next'],
+  ['Nuxt', /^nuxt\./i, 'nuxt'],
   ['Modern.js', /^modern\./i, '@modern-js/app-tools'],
   ['Astro', /^astro\./i, 'astro'],
   ['Rsbuild', /^rsbuild\./i, '@rsbuild/core'],
@@ -205,6 +211,55 @@ function readConfig(config: ts.ObjectLiteralExpression, app: FederationApp) {
     return true;
   });
 }
+
+/** @module-federation/nuxt의 옵션. exposedDir의 컴포넌트는 설정에 적지 않아도 파일 이름으로 공개된다. */
+function readNuxt(entry: string, dir: string, sys: ts.System): { configs: ts.ObjectLiteralExpression[]; apply(app: FederationApp): void } {
+  const extensions = ['.vue', '.ts', '.tsx', '.js', '.jsx', '.mjs'];
+  let options: ts.ObjectLiteralExpression | undefined;
+  let srcDir: string | undefined;
+  const visit = (node: ts.Node): void => {
+    // 다른 모듈의 옵션에도 srcDir이 있으므로 defineNuxtConfig에 바로 적힌 것만 본다.
+    const isTop = ts.isPropertyAssignment(node) && (ts.isCallExpression(node.parent.parent) || ts.isExportAssignment(node.parent.parent));
+    if (isTop && node.name.getText() === 'srcDir') srcDir ??= stringValue(node.initializer);
+    // moduleFederation: {…} 또는 modules: [['@module-federation/nuxt', {…}]]
+    const isInline = ts.isArrayLiteralExpression(node) && node.elements[0] && stringValue(node.elements[0]) === '@module-federation/nuxt';
+    const value = isInline ? node.elements[1] : ts.isPropertyAssignment(node) && node.name.getText() === 'moduleFederation' ? node.initializer : undefined;
+    const object = value && unwrap(value);
+    if (object && ts.isObjectLiteralExpression(object)) options ??= object;
+    ts.forEachChild(node, visit);
+  };
+  visit(ts.createSourceFile(entry, sys.readFile(entry) ?? '', ts.ScriptTarget.Latest, true));
+  // Nuxt 4는 app/이 소스 폴더다. router.options만 있으면 이전 구조로 본다.
+  srcDir ??= sys.readDirectory(join(dir, 'app'), extensions).some((file) => !basename(file).startsWith('router.options')) ? 'app' : '';
+  const fromAlias = (path: string) => {
+    const [, alias, rest] = /^(~~?|@@?)(\/.*)$/.exec(path) ?? [];
+    return alias ? join(alias.length > 1 ? dir : resolve(dir, srcDir!), rest!) : path;
+  };
+  const option = (name: string) => options && property(options, name);
+  const config = option('config') && unwrap(option('config')!);
+  const exposedDir = resolve(dir, fromAlias((option('exposedDir') && stringValue(option('exposedDir')!)) ?? '~/components/exposed'));
+  return {
+    configs: config && ts.isObjectLiteralExpression(config) ? [config] : [],
+    apply(app) {
+      for (const [key, path] of app.exposes) if (path) app.exposes.set(key, fromAlias(path));
+      for (const file of sys.readDirectory(exposedDir, extensions)) {
+        if (/^-|\.(d|stories|spec|test)\.\w+$/.test(basename(file))) continue;
+        const name = basename(file).replace(/(\.(client|server|global|island))*\.\w+$/, '');
+        const key = pascalCase(name.toLowerCase() === 'index' ? basename(dirname(file)) : name);
+        if (!app.exposes.has(key)) app.exposes.set(key, file);
+      }
+      app.nuxtRemotes ??= new Map();
+      for (const alias of app.remotes.keys()) if (!app.nuxtRemotes.has(alias)) app.nuxtRemotes.set(alias, []);
+      readEntries(option('remoteComponents'), [], (alias, value) => {
+        const list = unwrap(value);
+        if (ts.isArrayLiteralExpression(list)) app.nuxtRemotes!.get(alias)?.push(...list.elements.flatMap((element) => stringValue(element)?.replace(/^\.\//, '') ?? []));
+        return true;
+      });
+    },
+  };
+}
+
+const pascalCase = (name: string) => name.split(/[^A-Za-z0-9]+/).map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join('');
 
 /** './src/A', ['./src/a', './src/A'], { import: … }. 배열은 마지막 모듈이 공개된다. */
 function exposeTarget(node: ts.Expression): string | undefined {

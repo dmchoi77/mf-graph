@@ -204,6 +204,61 @@ test('컴포넌트 파일의 스크립트에서 사용처와 깨진 곳을 찾�
   assert.deepEqual(places.filter((place) => !/\.tsx?:/.test(place)), ['shell/src/App.svelte:2', 'shell/src/App.vue:7', 'shell/src/app.gts:2']);
 });
 
+test('Nuxt의 exposedDir과 템플릿 태그를 읽고, 지운 컴포넌트를 쓰는 곳을 찾는다', (t) => {
+  const nuxt = (options: string) => `export default defineNuxtConfig({ pwa: { srcDir: 'sw' }, modules: ['@module-federation/nuxt'], moduleFederation: ${options} });`;
+  const component = '<template><b /></template>';
+  const root = workspace(t, {
+    'cart/nuxt.config.ts': nuxt("{ config: { name: 'cart', exposes: { './formatPrice': '~/formatPrice' } } }"),
+    'cart/app/formatPrice.ts': 'export const formatPrice = (value: number) => String(value);',
+    'cart/app/components/exposed/product-card.vue': component,
+    'cart/app/components/exposed/nested/Total.client.vue': component,
+    'cart/app/components/Private.vue': component,
+    // Nuxt 3 구조이고, 이름을 적지 않아 기본값인 remote가 된다.
+    'legacy/package.json': '{}',
+    'legacy/nuxt.config.ts': nuxt("{ exposedDir: '@/components/shared', config: {} }"),
+    'legacy/app/router.options.ts': 'export default {};',
+    'legacy/components/shared/Badge.vue': component,
+    // .nuxt를 만들지 않은 상태
+    'shell/tsconfig.json': '{ "files": [], "references": [{ "path": "./.nuxt/tsconfig.app.json" }] }',
+    'shell/nuxt.config.ts': nuxt("{ config: { name: 'shell', remotes: { cart: { name: 'cart', entry: 'x' } } } }"),
+    'shell/app/app.vue': `<script setup lang="ts">
+import { formatPrice } from 'cart/formatPrice';
+const text = formatPrice(1) + '<RemoteTotal />';
+</script>
+<template>
+  <!-- <RemoteTotal /> -->
+  <RemoteProductCard :text="text" />
+  <p><remote-product-card /><LazyRemoteTotal /></p>
+  <RemotePrivate />
+</template>
+`,
+  });
+  const apps = loadApps(root, findEntries(root, ts.sys), ts.sys);
+  assert.deepEqual(
+    Object.fromEntries(apps.map((app) => [relative(root, app.dir), [app.name, [...app.exposes.keys()].sort()]])),
+    { cart: ['cart', ['ProductCard', 'Total', 'formatPrice']], legacy: ['remote', ['Badge']], shell: ['shell', []] },
+  );
+  const inVue = (report: ReturnType<typeof broken>['report']) =>
+    report.hosts.flatMap(({ usages }) => usages).filter(({ file }) => file.endsWith('app.vue')).map(({ line, column, expose, checked }) => [line, column, expose, checked]).sort();
+  const { places, report } = broken(root, { 'cart/app/formatPrice.ts': 'export const formatPrice = (value: string) => value;' });
+  assert.ok(places.includes('shell/app/app.vue:3'));
+  assert.deepEqual(inVue(report), [[2, 29, 'formatPrice', true], [7, 3, 'ProductCard', false], [8, 29, 'Total', false], [8, 6, 'ProductCard', false]]);
+
+  // 지운 파일은 base에만 남는다.
+  rmSync(join(root, 'cart/app/components/exposed/product-card.vue'));
+  const base = new Map([[join(root, 'cart/app/components/exposed/product-card.vue'), component]]);
+  const removed = checkRemote(root, 'cart', base).hosts.flatMap(({ breakages }) => breakages).filter(({ cause }) => cause.name === 'ProductCard');
+  assert.deepEqual(removed.map(({ line, cause }) => [line, cause.kind]), [[7, 'expose'], [8, 'expose']]);
+
+  // remote가 둘이면 태그에 remote 이름이 들어간다. 이 저장소에 없는 remote는 remoteComponents로 안다.
+  write(root, {
+    'shell/nuxt.config.ts': nuxt("{ remoteComponents: { 'pay-ment': ['Form'] }, config: { name: 'shell', remotes: { cart: 'cart@http://x/r.js', 'pay-ment': 'pay@http://x/r.js' } } }"),
+    'shell/app/app.vue': '<template><RemoteTotal /><RemoteCartTotal /><RemotePayMentForm /></template>',
+  });
+  assert.deepEqual(inVue(checkRemote(root, 'cart', new Map())), [[1, 26, 'Total', false]]);
+  assert.deepEqual(inVue(checkRemote(root, 'pay', new Map())), [[1, 45, 'Form', false]]);
+});
+
 test('앱의 UI 라이브러리와 빌드 도구를 읽는다', (t) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'mf-stack-')));
   t.after(() => rmSync(root, { recursive: true }));

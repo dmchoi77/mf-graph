@@ -17,7 +17,7 @@ mf-graph --editor cursor       # 경로를 누르면 Cursor에서 열기
 - 테마(시스템, 라이트, 다크)와 언어(한국어, English)는 오른쪽 위에서 바꾼다.
 - 이 컴퓨터에서만 접속할 수 있다.
 
-Webpack, Rspack, Rsbuild, Vite, Next.js, Modern.js, Astro 설정을 실행하지 않고 읽는다. 대상 앱의 빌드나 dev server는 필요 없다. 모든 옵션은 `mf-graph --help`로 확인한다.
+Webpack, Rspack, Rsbuild, Vite, Next.js, Nuxt, Modern.js, Astro 설정을 실행하지 않고 읽는다. 대상 앱의 빌드나 dev server는 필요 없다. 모든 옵션은 `mf-graph --help`로 확인한다.
 
 ## 조건
 
@@ -25,8 +25,9 @@ Webpack, Rspack, Rsbuild, Vite, Next.js, Modern.js, Astro 설정을 실행하지
 - 깨진 곳은 host와 remote가 같은 git 저장소에 있고 패키지가 설치되어 있어야 찾는다. 다른 저장소의 remote는 `외부`로 표시하고 사용처만 보여준다.
 - 타입 검사는 TypeScript만 지원한다. JavaScript는 사용처와 expose 삭제만 찾는다.
 - `.vue`, `.svelte`, `.astro`, `.gts`는 스크립트 부분만 읽는다. 템플릿에서 넘기는 값과 컴포넌트 파일을 직접 expose한 경우의 타입은 검사하지 않는다.
+- Nuxt는 `exposedDir`의 컴포넌트와 템플릿의 `<RemoteXxx>` 태그까지 읽는다. 태그는 사용처와 expose 삭제만 찾는다.
 - remote 이름을 `` `cart${id}` ``처럼 코드로 만들면 host의 import와 맞춰 잇는다. 읽지 못한 설정이 남으면 화면 위쪽에 알린다.
-- 런타임 `init({ remotes })`로만 등록한 remote와 Nuxt 설정은 지원하지 않는다.
+- 런타임 `init({ remotes })`로만 등록한 remote는 지원하지 않는다.
 
 ## 개발
 

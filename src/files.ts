@@ -54,7 +54,13 @@ export function overlaySystem(overlay: Overlay): FileSystem {
     directoryExists: (path) =>
       ts.sys.directoryExists(path) ||
       [...overlay].some(([file, text]) => text !== undefined && file.startsWith(`${path}/`)),
-    readDirectory: (...args) => ts.sys.readDirectory(...args).filter((path) => overlay.get(path) !== undefined || !overlay.has(path)),
+    readDirectory: (path, extensions, exclude, include, depth) => {
+      const files = ts.sys.readDirectory(path, extensions, exclude, include, depth).filter((file) => overlay.get(file) !== undefined || !overlay.has(file));
+      if (exclude || include) return files;
+      // 폴더 전체를 읽을 때는 overlay에만 있는(지금은 지워진) 파일도 넣는다.
+      const added = [...overlay].filter(([file, text]) => text !== undefined && file.startsWith(`${path}/`) && extensions?.some((extension) => file.endsWith(extension)));
+      return [...new Set([...files, ...added.map(([file]) => file)])];
+    },
     stamp: (path) => {
       if (!stamps.has(path)) stamps.set(path, readStamp(path) ?? (sourcePath(path) === path ? undefined : readStamp(sourcePath(path))));
       return stamps.get(path);

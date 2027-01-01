@@ -75,12 +75,18 @@ interface HostScan {
   config: ts.ParsedCommandLine;
   /** 소스 파일 → import와 loadRemote에 쓴 모듈 이름 */
   specifiers: Map<string, string[]>;
+  /** Nuxt가 remote 컴포넌트로 바꿀 수 있는 템플릿 태그 */
+  tags: Tag[];
   /** 전역 타입을 선언할 수 있어 항상 프로그램에 넣는 파일 */
   globals: string[];
+}
+interface Tag extends Location {
+  name: string;
 }
 interface ScannedFile {
   stamp: string;
   specifiers: string[];
+  tags: Tag[];
   isGlobal: boolean;
 }
 interface HostState {
@@ -256,15 +262,17 @@ export class Checker {
       const mentioning = [...scan.specifiers].filter(([, list]) => list.some((name) => exposeKey(name, names) !== undefined)).map(([file]) => file);
       const parsed = mentioning.map((file) => ts.createSourceFile(file, sys.readFile(file)!, ts.ScriptTarget.Latest, true));
       const usages = findUsages(parsed, aliases, remote.name);
+      const tags = findTags(scan, app, aliases, [...remote.exposes.keys(), ...(contracts?.removed ?? [])]);
+      report.usages.push(...tags);
+      for (const { expose, checked: _, ...location } of [...usages, ...tags]) {
+        if (contracts?.removed.has(expose)) report.breakages.push({ ...location, message: `${remote.name}이(가) 더 이상 '${expose}'을(를) expose하지 않습니다.`, cause: { kind: 'expose', name: expose || remote.name } });
+      }
       if (!contracts || !usages.length) {
         report.usages.push(...usages);
         continue;
       }
 
-      const { contract, baseContract, changed, removed } = contracts;
-      for (const { expose, checked: _, ...location } of usages) {
-        if (removed.has(expose)) report.breakages.push({ ...location, message: `${remote.name}이(가) 더 이상 '${expose}'을(를) expose하지 않습니다.`, cause: { kind: 'expose', name: expose || remote.name } });
-      }
+      const { contract, baseContract, changed } = contracts;
       const states = getOrCreate(this.#hostStates, remote.dir, () => new Map<string, HostState>());
       const stateKey = JSON.stringify([app.dir, scan.config.options, aliases]);
       const state: HostState = getOrCreate(states, stateKey, (): HostState => ({ cache: new Map(), extraRoots: new Set(), current: {}, base: {} }));
@@ -333,7 +341,7 @@ export class Checker {
     if (known) return known;
     const seen = new Set<string>();
     const scans = this.#configsOf(app, sys).map((config) => {
-      const scan: HostScan = { config, specifiers: new Map(), globals: [] };
+      const scan: HostScan = { config, specifiers: new Map(), tags: [], globals: [] };
       for (const file of config.fileNames) {
         if (file.endsWith('.d.ts')) {
           scan.globals.push(file);
@@ -341,8 +349,9 @@ export class Checker {
         }
         if (seen.has(file)) continue;
         seen.add(file);
-        const { specifiers, isGlobal } = this.#scanFile(file, sys);
+        const { specifiers, tags, isGlobal } = this.#scanFile(file, sys);
         scan.specifiers.set(file, specifiers);
+        if (app.nuxtRemotes) scan.tags.push(...tags);
         if (isGlobal) scan.globals.push(file);
       }
       return scan;
@@ -357,10 +366,34 @@ export class Checker {
     if (known?.stamp === stamp) return known;
     const text = sys.readFile(file) ?? '';
     const loaded = [...text.matchAll(/loadRemote\b[^'"`]*['"`]([^'"`]+)/g)].map((match) => match[1]!);
-    const scanned = { stamp, specifiers: [...importsOf(text), ...loaded], isGlobal: /\bdeclare\s+(global|module)\b/.test(text) };
+    const tags = file.endsWith('.vue.ts') ? remoteTags(file, sys.readFile(sourcePath(file)) ?? '') : [];
+    const scanned = { stamp, specifiers: [...importsOf(text), ...loaded], tags, isGlobal: /\bdeclare\s+(global|module)\b/.test(text) };
     this.#scannedFiles.set(file, scanned);
     return scanned;
   }
+}
+
+/** 템플릿의 <RemoteButton>, <remote-button>, <LazyRemoteButton> */
+function remoteTags(file: string, text: string): Tag[] {
+  const template = text.replace(/<!--[\s\S]*?-->|<(script|style)\b[\s\S]*?<\/\1>/g, (part) => part.replace(/[^\r\n]/g, ' '));
+  return [...template.matchAll(/<(?:lazy-?)?(remote[\w-]+)/gi)].map(({ index, 1: name }) => {
+    const before = template.slice(0, index).split('\n');
+    return { name: tagKey(name!), file, line: before.length, column: before.at(-1)!.length + 1 };
+  });
+}
+
+const tagKey = (name: string) => name.replace(/[^a-z0-9]/gi, '').toLowerCase();
+
+/** Nuxt는 remote가 하나면 <Remote{expose}>, 여럿이면 <Remote{alias}{expose}>로 등록한다. 태그의 props는 검사하지 않는다. */
+function findTags(scan: HostScan, app: FederationApp, aliases: string[], exposes: string[]): Usage[] {
+  const names = new Map<string, string>();
+  for (const alias of aliases) {
+    const listed = app.nuxtRemotes?.get(alias);
+    for (const expose of listed ? [...listed, ...exposes] : []) {
+      if (/^[a-z][\w-]*$/i.test(expose)) names.set(tagKey(`remote${app.nuxtRemotes!.size > 1 ? alias : ''}${expose}`), expose);
+    }
+  }
+  return scan.tags.flatMap(({ name, ...location }) => (names.has(name) ? [{ ...location, expose: names.get(name)!, checked: false }] : []));
 }
 
 /** 파일 → 그 파일을 직접 import하는 같은 앱의 파일 */
