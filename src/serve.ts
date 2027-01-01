@@ -65,11 +65,11 @@ const PAGE = `<!DOCTYPE html>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width">
-  <title>Module Federation</title>
+  <title>mf-graph</title>
   <link rel="stylesheet" href="/page.css">
 </head>
 <body>
-  <header><div id="summary" role="status"></div><div id="settings"></div></header>
+  <header><h1>mf-graph</h1><div id="summary" role="status"></div><div id="settings"></div></header>
   <div id="scroll"><div id="graph"></div></div>
   <section id="detail"></section>
   <script src="/page.js"></script>

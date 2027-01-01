@@ -99,10 +99,11 @@ function renderSummary(broken: GraphEdge[]) {
   const apps = new Set(broken.map(({ from }) => from)).size;
   const isChecked = graph.nodes.some(({ exposes, isExternal }) => exposes.length && !isExternal);
   const isIncomplete = graph.nodes.some(({ unreadable }) => unreadable.length);
+  const issues = sum(broken, ({ breakages }) => breakages.length);
   const title = broken.length
-    ? text.broken(cause, apps, sum(broken, ({ breakages }) => breakages.length))
+    ? text.broken(cause, apps, issues)
     : graph.nodes.length ? (busy ? text.checking : isIncomplete ? text.incomplete : isChecked ? text.noBreakage : text.nothingToCheck) : busy ? text.findingConfig : text.noConfig;
-  document.title = broken.length ? title : 'Module Federation';
+  document.title = issues ? `(${issues}) mf-graph` : 'mf-graph';
   const status = element('span', `status ${busy ? 'busy' : broken.length ? 'broken' : isIncomplete ? 'incomplete' : isChecked && isConnected && !problems.length ? 'ok' : ''}`);
   // 검사 중에는 화면을 자주 다시 그리므로 회전이 처음으로 돌아가지 않게 한다.
   status.style.animationDelay = `-${performance.now() % 1000}ms`;
@@ -115,7 +116,7 @@ function renderSummary(broken: GraphEdge[]) {
   const legend = (className: string, label: string) => element('span', '', element('i', className), label);
   summary.replaceChildren(
     status,
-    element('h1', '', title),
+    element('strong', '', title),
     ...(graph.nodes.length
       ? [
           element('span', 'dim', `${busy ? (broken.length ? text.stillChecking : '') : isIncomplete && !broken.length && graph.edges.length ? text.restIsFine : ''}${text.comparedWith(base)}`),

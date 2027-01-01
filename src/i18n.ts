@@ -13,37 +13,37 @@ export function pickLanguage(locales: readonly string[]): Language {
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 
 const ko = {
-  broken: (remote: string, apps: number, places: number) => `${remote} 변경으로 ${apps}개 앱, ${places}곳이 깨집니다`,
+  broken: (remote: string, apps: number, places: number) => `${remote} 변경으로 앱 ${apps}개, ${places}곳에 호환성 문제가 있습니다`,
   remotes: (count: number) => `remote ${count}개`,
-  checking: '검사하는 중입니다',
-  noBreakage: '깨진 곳이 없습니다',
+  checking: '호환성을 확인하고 있습니다',
+  noBreakage: '호환성 문제가 없습니다',
   incomplete: '일부 연결을 확인하지 못했습니다',
-  restIsFine: '나머지는 깨진 곳 없음, ',
-  nothingToCheck: '이 저장소에는 검사할 remote가 없습니다',
+  restIsFine: '나머지는 호환성 문제 없음, ',
+  nothingToCheck: '이 저장소에는 확인할 remote가 없습니다',
   findingConfig: 'Module Federation 설정을 찾는 중입니다',
   noConfig: 'Module Federation 설정을 찾지 못했습니다',
   comparedWith: (base: string) => `비교 기준 ${base}`,
-  stillChecking: '검사하는 중, ',
+  stillChecking: '확인하는 중, ',
   disconnected: '연결이 끊겨 화면이 갱신되지 않습니다. 명령을 다시 실행하세요.',
-  problem: ({ kind, detail }: Problem) => (kind === 'git' ? `비교 기준을 읽지 못해 변경을 비교할 수 없음: ${detail}` : `검사하지 못함: ${detail}`),
+  problem: ({ kind, detail }: Problem) => (kind === 'git' ? `비교 기준을 읽지 못해 변경을 비교할 수 없음: ${detail}` : `호환성을 확인하지 못함: ${detail}`),
   cause: ({ kind, name }: Cause) =>
-    ({ property: `없어진 속성: ${name}`, required: `빠진 필수 속성: ${name}`, export: `없어진 export: ${name}`, expose: `없어진 expose: ${name}`, other: name })[kind],
+    ({ property: `삭제된 속성: ${name}`, required: `누락된 필수 속성: ${name}`, export: `삭제된 export: ${name}`, expose: `삭제된 expose: ${name}`, other: name })[kind],
 
   theme: '테마',
   themes: { system: '시스템 설정', light: '라이트', dark: '다크' },
   language: '언어',
   resetLayout: '배치 초기화',
   legendUsed: '사용 (굵을수록 많음)',
-  configOnly: '설정만 있음',
-  legendBroken: '깨짐',
-  hostHint: '가져다 쓰는 앱',
-  remoteHint: '내보내는 앱',
-  nestedRemote: 'remote가 쓰는 remote',
+  configOnly: '설정에만 있음',
+  legendBroken: '호환성 문제',
+  hostHint: 'remote를 사용하는 앱',
+  remoteHint: '모듈을 제공하는 앱',
+  nestedRemote: 'remote가 사용하는 remote',
 
-  brokenPlaces: (count: number) => `${count}곳 깨짐`,
-  typesChanged: (count: number) => `타입 ${count}개 바뀜`,
+  brokenPlaces: (count: number) => `호환성 문제 ${count}곳`,
+  typesChanged: (count: number) => `expose ${count}개 변경`,
   usedPlaces: (count: number) => `${count}곳 사용`,
-  usedAndBroken: (used: number, broken: number) => `${used}곳 사용, ${broken}곳 깨짐`,
+  usedAndBroken: (used: number, broken: number) => `${used}곳 사용, 호환성 문제 ${broken}곳`,
   places: (count: number) => `${count}곳`,
   items: (count: number) => `${count}개`,
   noUsage: '찾은 사용처 없음',
@@ -54,39 +54,39 @@ const ko = {
   line: (line: number) => `${line}행`,
 
   overview: '요약',
-  changedTypes: '내가 바꾼 공개 타입',
+  changedTypes: '변경된 expose',
   usedIn: (apps: string, count: number) => `${apps}에서 ${count}곳 사용`,
-  nothingChanged: (base: string) => `${base}와 비교해 바뀐 것이 없습니다.`,
-  impact: '고칠 때 영향이 큰 remote',
-  impactOrder: '사용처가 많은 순서',
+  nothingChanged: (base: string) => `${base}와 비교해 변경된 expose가 없습니다.`,
+  impact: '영향 범위가 큰 remote',
+  impactOrder: '사용처 많은 순',
   appsAndPlaces: (apps: number, places: number) => `앱 ${apps}개, ${places}곳`,
-  checks: '살펴볼 것',
+  checks: '확인이 필요한 항목',
   unusedExposes: '사용처를 찾지 못한 expose',
   idleRemotes: '설정에만 있는 연결',
   idleRemotesHint: '코드에서 쓰는 곳을 찾지 못했습니다.',
   externalRemotes: '저장소에 없는 remote',
-  externalRemotesHint: '소스가 없어 깨짐을 검사하지 않습니다.',
+  externalRemotesHint: '소스가 없어 호환성을 확인할 수 없습니다.',
   unreadable: '읽지 못한 설정',
   unreadableHint: '연결이 빠졌을 수 있습니다.',
 
   back: '← 요약',
-  externalDetail: '이 저장소에서 찾지 못한 remote입니다. 사용처만 보여주고 깨짐은 검사하지 않습니다.',
+  externalDetail: '이 저장소에서 찾지 못한 remote입니다. 사용처만 표시하며 호환성은 확인할 수 없습니다.',
   unreadableDetail: '코드로 계산해 그래프에서 빠졌을 수 있음',
-  affectedApps: '고치면 영향받는 앱',
+  affectedApps: '변경 시 영향받는 앱',
   notTyped: '타입 검사 불가',
-  typeChanged: '공개 타입이 바뀜',
+  typeChanged: '타입 변경',
   usageByExpose: 'expose별 사용처',
   findingUsages: '사용처를 찾는 중',
   usedRemotes: '사용하는 remote',
 };
 
 const en: typeof ko = {
-  broken: (remote, apps, places) => `Changes in ${remote} break ${plural(places, 'place')} in ${plural(apps, 'app')}`,
+  broken: (remote, apps, places) => `Changes in ${remote} cause ${plural(places, 'compatibility issue')} in ${plural(apps, 'app')}`,
   remotes: (count) => plural(count, 'remote'),
-  checking: 'Checking…',
-  noBreakage: 'Nothing is broken',
+  checking: 'Checking compatibility…',
+  noBreakage: 'No compatibility issues',
   incomplete: 'Some connections could not be checked',
-  restIsFine: 'nothing else is broken, ',
+  restIsFine: 'no issues elsewhere, ',
   nothingToCheck: 'This repository has no remotes to check',
   findingConfig: 'Looking for Module Federation configs…',
   noConfig: 'No Module Federation config found',
@@ -103,15 +103,15 @@ const en: typeof ko = {
   resetLayout: 'Reset layout',
   legendUsed: 'Used (thicker = more)',
   configOnly: 'Config only',
-  legendBroken: 'Broken',
-  hostHint: 'apps that consume',
-  remoteHint: 'apps that expose',
+  legendBroken: 'Compatibility issue',
+  hostHint: 'apps that use remotes',
+  remoteHint: 'apps that provide modules',
   nestedRemote: 'used by remotes',
 
-  brokenPlaces: (count) => `${count} broken`,
-  typesChanged: (count) => `${plural(count, 'type')} changed`,
+  brokenPlaces: (count) => plural(count, 'issue'),
+  typesChanged: (count) => `${count} changed`,
   usedPlaces: (count) => plural(count, 'use'),
-  usedAndBroken: (used, broken) => `${plural(used, 'use')}, ${broken} broken`,
+  usedAndBroken: (used, broken) => `${plural(used, 'use')}, ${plural(broken, 'issue')}`,
   places: (count) => plural(count, 'use'),
   items: String,
   noUsage: 'No uses found',
@@ -122,27 +122,27 @@ const en: typeof ko = {
   line: (line) => `L${line}`,
 
   overview: 'Overview',
-  changedTypes: 'Public types you changed',
+  changedTypes: 'Changed exposes',
   usedIn: (apps, count) => `${plural(count, 'use')} in ${apps}`,
-  nothingChanged: (base) => `Nothing changed compared with ${base}.`,
+  nothingChanged: (base) => `No exposes changed compared with ${base}.`,
   impact: 'Remotes with the widest impact',
   impactOrder: 'by number of uses',
   appsAndPlaces: (apps, places) => `${plural(apps, 'app')}, ${plural(places, 'use')}`,
-  checks: 'Worth a look',
+  checks: 'Needs attention',
   unusedExposes: 'Exposes with no uses found',
   idleRemotes: 'Connections only in config',
   idleRemotesHint: 'No code was found that uses them.',
   externalRemotes: 'Remotes outside this repository',
-  externalRemotesHint: 'Not checked for breakage because the source is not here.',
+  externalRemotesHint: 'Compatibility cannot be checked without the source.',
   unreadable: 'Unreadable config',
   unreadableHint: 'Some connections may be missing.',
 
   back: '← Overview',
-  externalDetail: 'This remote was not found in this repository. Its uses are listed, but breakage is not checked.',
+  externalDetail: 'This remote was not found in this repository. Its uses are listed, but compatibility cannot be checked.',
   unreadableDetail: 'computed in code, so the graph may be missing it',
   affectedApps: 'Apps affected by changes here',
   notTyped: 'not type-checked',
-  typeChanged: 'public type changed',
+  typeChanged: 'type changed',
   usageByExpose: 'Uses by expose',
   findingUsages: 'Searching for uses',
   usedRemotes: 'Remotes it uses',
@@ -152,7 +152,7 @@ export const page: Record<Language, typeof ko> = { ko, en };
 const koCli = {
   help: `사용법: mf-graph [폴더] [옵션]
 
-Module Federation의 host와 remote 연결, 지금 변경으로 깨지는 곳을 브라우저에 보여준다.
+Module Federation의 host와 remote 연결, 지금 변경으로 생긴 호환성 문제를 브라우저에 보여준다.
 폴더를 생략하면 현재 git 저장소 전체를 본다.
 
   --base <ref>         비교 기준 git ref (기본값 HEAD)
@@ -169,7 +169,7 @@ Module Federation의 host와 remote 연결, 지금 변경으로 깨지는 곳을
 const enCli: typeof koCli = {
   help: `Usage: mf-graph [folder] [options]
 
-Shows how Module Federation hosts and remotes connect, and what your current changes break, in the browser.
+Shows how Module Federation hosts and remotes connect, and the compatibility issues your current changes cause, in the browser.
 Without a folder, it covers the whole current git repository.
 
   --base <ref>         git ref to compare with (default HEAD)

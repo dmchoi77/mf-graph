@@ -30,7 +30,8 @@ header { display: flex; align-items: flex-start; gap: 24px; padding: 12px 24px; 
 .themes button[aria-pressed='true'] { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgb(0 0 0 / 0.2); }
 .themes svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 select { height: 30px; padding: 0 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
-h1 { margin: 0; font-size: 18px; font-weight: 650; }
+h1 { margin: 0; padding-right: 24px; border-right: 1px solid var(--line); font-size: 18px; font-weight: 750; line-height: 30px; white-space: nowrap; }
+#summary strong { font-size: 16px; font-weight: 650; }
 .status { flex: none; box-sizing: border-box; width: 10px; height: 10px; border-radius: 50%; background: var(--dim); }
 .status.broken { background: var(--bad); box-shadow: 0 0 0 4px color-mix(in srgb, var(--bad) 18%, transparent); }
 .status.incomplete { background: var(--warning); box-shadow: 0 0 0 4px color-mix(in srgb, var(--warning) 18%, transparent); }

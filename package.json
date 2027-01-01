@@ -28,5 +28,5 @@
     "react": "^19.3.1",
     "typescript": "6.0.3"
   },
-  "description": "Module Federation의 host와 remote 연결, 지금 변경으로 깨지는 곳을 브라우저에서 보여줍니다."
+  "description": "Module Federation의 host와 remote 연결, 지금 변경으로 생긴 호환성 문제를 브라우저에서 보여줍니다."
 }

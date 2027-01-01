@@ -113,10 +113,10 @@ test('remote import에 붙은 @ts-ignore가 불일치를 숨기지 못한다', (
 
 test('깨진 원인을 한 줄로 요약한다', () => {
   const reasons = (...edits: Edit[]) => [...new Set(check(...edits).hosts.flatMap((host) => host.breakages.map(({ cause }) => page.ko.cause(cause))))];
-  assert.deepEqual(reasons(['cart/src/Button.tsx', 'label', 'text']), ['없어진 속성: label']);
-  assert.deepEqual(reasons(['cart/src/Button.tsx', 'label: string;', 'label: string;\n  size: number;']), ['빠진 필수 속성: size']);
-  assert.deepEqual(reasons(['cart/src/types.ts', 'price', 'amount']), ['없어진 속성: price']);
-  assert.deepEqual(reasons(['cart/module-federation.config.ts', "'./useCart'", "'./cart'"]), ['없어진 expose: useCart']);
+  assert.deepEqual(reasons(['cart/src/Button.tsx', 'label', 'text']), ['삭제된 속성: label']);
+  assert.deepEqual(reasons(['cart/src/Button.tsx', 'label: string;', 'label: string;\n  size: number;']), ['누락된 필수 속성: size']);
+  assert.deepEqual(reasons(['cart/src/types.ts', 'price', 'amount']), ['삭제된 속성: price']);
+  assert.deepEqual(reasons(['cart/module-federation.config.ts', "'./useCart'", "'./cart'"]), ['삭제된 expose: useCart']);
   // 쉽게 바꾸지 못하는 오류는 가장 구체적인 TypeScript 문구를 쓴다.
   assert.deepEqual(reasons(['cart/src/Button.tsx', 'label: string', 'label: number']), ["Type 'string' is not assignable to type 'number'."]);
 });

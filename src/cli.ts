@@ -17,7 +17,7 @@ const at = ({ file, line, column }: Location) => `${relative(root, file)}:${line
 
 for (const host of report.hosts) {
   const unchecked = host.usages.filter((usage) => !usage.checked);
-  console.log(`${host.name}: ${host.usages.length}곳에서 사용, ${host.breakages.length}곳 깨짐`);
+  console.log(`${host.name}: ${host.usages.length}곳에서 사용, 호환성 문제 ${host.breakages.length}곳`);
   for (const breakage of host.breakages) console.log(`  ✗ ${at(breakage)}  ${breakage.message.replaceAll('\n', '\n      ')}`);
   for (const usage of unchecked) console.log(`  ? ${at(usage)}  '${usage.expose}' 타입 정보가 없어 검사하지 못함`);
 }
