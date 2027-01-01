@@ -7,7 +7,7 @@ import { gitBase } from './git.ts';
 const { positionals, values } = parseArgs({ allowPositionals: true, options: { base: { type: 'string', default: 'HEAD' }, alias: { type: 'string' }, condition: { type: 'string', multiple: true } } });
 const [dir, remote] = positionals;
 if (!dir || !remote) {
-  console.error('사용법: npm run check -- <workspace> <remote> [--base <git ref>] [--alias @mf/{name}] [--condition <customCondition>]');
+  console.error('사용법: pnpm check <workspace> <remote> [--base <git ref>] [--alias @mf/{name}] [--condition <customCondition>]');
   process.exit(2);
 }
 

@@ -26,8 +26,8 @@ Webpack, Rspack, Rsbuild, Vite, Next.js, Modern.js, Astro 설정을 실행하지
 ## 개발
 
 ```sh
-npm start -- <폴더>   # 빌드 후 실행
-npm test              # 엔진, 서버, 파일 감지
-npm pack              # 배포용 패키지 생성 (먼저 npm run build)
-npm run check -- <workspace> <remote> [--base <ref>] [--alias '@remote/{name}'] [--condition <이름>]
+pnpm start <폴더>      # 빌드 후 실행
+pnpm test             # 엔진, 서버, 파일 감지
+pnpm pack             # 배포용 패키지 생성 (먼저 pnpm build)
+pnpm check <workspace> <remote> [--base <ref>] [--alias '@remote/{name}'] [--condition <이름>]
 ```
