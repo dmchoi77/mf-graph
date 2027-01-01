@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Report } from '../src/check.ts';
-import { buildGraph, indirectHosts, layout, overview, rowsOf, type Graph } from '../src/graph.ts';
+import { buildGraph, indirectHosts, layout, overview, rowsOf, search, type Graph } from '../src/graph.ts';
 
 /** Apps marked with '*' have exposes. */
 function graph(names: string[], links: [from: string, to: string][]): Graph {
@@ -89,4 +89,14 @@ test('finds apps that may be affected through a remote', () => {
   // shell, which uses it directly, the app itself through a cycle, and idle, which is only in the config, are left out.
   assert.deepEqual(indirectHosts(shop, 'ui'), [{ id: 'admin', via: 'cart' }, { id: 'portal', via: 'admin' }]);
   assert.deepEqual(indirectHosts(shop, 'admin'), []);
+});
+
+test('searches apps by name and by expose, ignoring case and outer spaces', () => {
+  const shop = graph(['Shell', 'cart*', 'search'], []);
+  assert.deepEqual([...search(shop, ' SHE ')], ['Shell']);
+  // Only cart has an expose, and it is called A.
+  shop.nodes[1]!.exposes[0]!.key = 'Button';
+  assert.deepEqual([...search(shop, 'butt')], ['cart']);
+  assert.deepEqual([...search(shop, 'ar')], ['cart', 'search']);
+  assert.deepEqual([...search(shop, 'none'), ...search(shop, ' ')], []);
 });

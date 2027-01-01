@@ -1,5 +1,5 @@
 import type { Location } from './check.ts';
-import { indirectHosts, layout, overview, rowsOf, type Graph, type GraphEdge, type GraphNode } from './graph.ts';
+import { indirectHosts, layout, overview, rowsOf, search, type Graph, type GraphEdge, type GraphNode } from './graph.ts';
 import { LANGUAGES, page, pickLanguage, type Language } from './i18n.ts';
 import { ICONS } from './icons.ts';
 import type { Problem } from './worker.ts';
@@ -23,8 +23,13 @@ const MIN_GAP = 96;
 const MAX_GAP = 320;
 /** A press becomes a drag after moving this far. */
 const DRAG_START = 4;
+const MIN_ZOOM = 0.25;
+const MAX_ZOOM = 2;
+/** Below this zoom only names are shown, in a larger size. */
+const FAR_ZOOM = 0.6;
 
-const [summary, settings, graphBox, detail] = ['summary', 'settings', 'graph', 'detail'].map((id) => document.getElementById(id)!) as [HTMLElement, HTMLElement, HTMLElement, HTMLElement];
+const [summary, settings, tools, graphBox, detail] = ['summary', 'settings', 'tools', 'graph', 'detail'].map((id) => document.getElementById(id)!) as [HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement];
+const scrollBox = graphBox.parentElement!;
 let view: ViewState | undefined;
 let isConnected = true;
 let language: Language = pickLanguage([localStorage.getItem('language') ?? '', ...navigator.languages]);
@@ -32,6 +37,9 @@ let text = page[language];
 let selected = sessionStorage.getItem('selected') ?? undefined;
 let hovered: string | undefined;
 let isDragging = false;
+let zoom = Number(sessionStorage.getItem('zoom')) || 1;
+/** Apps that match the search. undefined if nothing is being searched. */
+let found: Set<string> | undefined;
 
 interface Point { x: number; y: number }
 /** How far nodes were dragged. Relative to the automatic layout, so it survives changes to the window size or the set of apps. */
@@ -67,11 +75,10 @@ function select(id: string | undefined) {
   else sessionStorage.removeItem('selected');
   render();
   detail.scrollTop = 0;
-  // Scroll to an app selected in the overview or the details if it is outside the visible graph.
-  const box = graphBox.parentElement!;
-  const node = graphBox.querySelector<HTMLElement>('.node.selected');
-  if (node && (node.offsetTop < box.scrollTop || node.offsetTop + NODE_HEIGHT + PADDING > box.scrollTop + box.clientHeight)) box.scrollTop = node.offsetTop - box.clientHeight / 2;
+  // Scroll to an app selected in the overview or the details if it is outside the visible graph. On a narrow screen that would leave the details.
+  if (id && isPane()) reveal(id);
 }
+const reveal = (id: string) => graphBox.querySelector(`.node[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 const nodeOf = (id: string) => view!.graph.nodes.find((node) => node.id === id)!;
 const nameOf = (id: string) => nodeOf(id).name;
 const sum = (edges: readonly GraphEdge[], count: (edge: GraphEdge) => number) => edges.reduce((total, edge) => total + count(edge), 0);
@@ -86,8 +93,10 @@ function render() {
   const { nodes, edges } = view.graph;
   if (!nodes.some(({ id }) => id === selected)) selected = undefined;
   const broken = edges.filter(({ breakages }) => breakages.length);
+  found = searchBox.value.trim() ? search(view.graph, searchBox.value) : undefined;
   renderSummary(broken);
   renderGraph();
+  renderTools();
   const node = nodes.find(({ id }) => id === selected);
   detail.replaceChildren(...(node ? renderDetail(node) : nodes.length ? renderOverview() : []));
 }
@@ -149,12 +158,14 @@ function renderGraph() {
   const focused = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.id : undefined;
   const columns = layout(view!.graph);
   const gaps = Math.max(columns.length - 1, 1);
-  const available = graphBox.parentElement!.clientWidth - 2 * PADDING;
+  // Zooming out makes room for wider apps. Zooming in keeps the layout and scrolls.
+  const available = (scrollBox.clientWidth - 2 * PADDING) / Math.min(zoom, 1);
   nodeWidth = Math.max(110, Math.min(330, Math.floor((available - gaps * MIN_GAP) / Math.max(columns.length, 1))));
   const gap = Math.max(MIN_GAP, Math.min(MAX_GAP, (available - columns.length * nodeWidth) / gaps));
   const left = Math.max(0, (available - columns.length * nodeWidth - (columns.length - 1) * gap) / 2);
   const rows = rowsOf(columns, view!.graph);
   graphBox.classList.toggle('compact', nodeWidth < 190);
+  graphBox.classList.toggle('far', zoom < FAR_ZOOM);
 
   positions.clear();
   const hosts = new Set([...edges.map(({ from }) => from), ...nodes.filter(({ exposes, isExternal }) => !exposes.length && !isExternal).map(({ id }) => id)]);
@@ -177,7 +188,7 @@ function renderGraph() {
     const count = sum(edges.filter(({ to }) => to === id), ({ breakages }) => breakages.length);
     const tools = stack.flatMap((label, index) => (index ? [' · ', icon(label), label] : [label]));
     const button = element(
-      'button', ['node', isExternal && 'external', count ? 'broken' : exposes.some(({ changed }) => changed) && 'changed', id === selected ? 'selected' : selected && !near.has(id) && 'faded'].filter(Boolean).join(' '),
+      'button', ['node', isExternal && 'external', count ? 'broken' : exposes.some(({ changed }) => changed) && 'changed', id === selected ? 'selected' : (selected ? !near.has(id) : found && !found.has(id)) && 'faded'].filter(Boolean).join(' '),
       appIcon(node, 'tile'),
       element('span', 'body', element('span', 'name', name), element('span', 'facts', element('span', 'stack', ...(isExternal ? [text.external] : tools)), element('span', 'meta', describe(node)))),
     );
@@ -206,8 +217,42 @@ const inside = ({ x, y }: Point): Point => ({ x: Math.max(0, x), y: Math.max(TOP
 /** Makes it possible to scroll to nodes that were moved. */
 function fitCanvas() {
   const points = [...positions.values()];
-  graphBox.style.width = `${Math.max(graphBox.parentElement!.clientWidth - 2 * PADDING, ...points.map(({ x }) => x + nodeWidth))}px`;
-  graphBox.style.height = `${Math.max(0, ...points.map(({ y }) => y + NODE_HEIGHT))}px`;
+  const width = Math.max((scrollBox.clientWidth - 2 * PADDING) / Math.max(zoom, 1), ...points.map(({ x }) => x + nodeWidth));
+  const height = Math.max(0, ...points.map(({ y }) => y + NODE_HEIGHT));
+  // A transform does not change the space the graph takes up, so the margins do.
+  Object.assign(graphBox.style, {
+    width: `${width}px`, height: `${height}px`, transform: zoom === 1 ? '' : `scale(${zoom})`, marginRight: `${width * (zoom - 1)}px`, marginBottom: `${height * (zoom - 1)}px`,
+  });
+}
+
+/** Zooms while keeping the point at x and y of the window in place, or the middle of the visible graph if omitted. */
+function setZoom(next: number, x?: number, y?: number) {
+  if (!view || isDragging) return;
+  const box = scrollBox.getBoundingClientRect();
+  const [anchorX, anchorY] = [x ?? box.left + box.width / 2, y ?? box.top + box.height / 2];
+  const before = graphBox.getBoundingClientRect();
+  const point = { x: (anchorX - before.left) / zoom, y: (anchorY - before.top) / zoom };
+  zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, next));
+  sessionStorage.setItem('zoom', String(zoom));
+  renderGraph();
+  renderTools();
+  const after = graphBox.getBoundingClientRect();
+  scrollBox.scrollLeft += after.left + point.x * zoom - anchorX;
+  scrollBox.scrollTop += after.top + point.y * zoom - anchorY;
+  // On a narrow screen the page scrolls instead of the graph.
+  if (!isPane()) window.scrollBy(0, after.top + point.y * zoom - anchorY);
+}
+/** Whether the graph scrolls on its own, next to the details */
+const isPane = () => getComputedStyle(scrollBox).overflowY === 'auto' && scrollBox.scrollHeight > scrollBox.clientHeight;
+
+/** Zooms out until every app is visible. Never zooms in past 100%. */
+function fitAll() {
+  const columns = layout(view!.graph).length;
+  const style = getComputedStyle(scrollBox);
+  const height = Math.min(scrollBox.clientHeight, innerHeight) - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+  const needed = Math.max(...[...positions.values()].map(({ y }) => y + NODE_HEIGHT));
+  setZoom(Math.min(1, height / needed, (scrollBox.clientWidth - 2 * PADDING) / (columns * 190 + (columns - 1) * MIN_GAP)));
+  scrollBox.scrollTo(0, 0);
 }
 
 function startDrag(event: PointerEvent, button: HTMLElement, id: string) {
@@ -215,12 +260,12 @@ function startDrag(event: PointerEvent, button: HTMLElement, id: string) {
   if (event.button !== 0 || event.pointerType === 'touch') return;
   const start = positions.get(id)!;
   const origin = graphBox.getBoundingClientRect();
-  const grab = { x: event.clientX - origin.left - start.x, y: event.clientY - origin.top - start.y };
+  const grab = { x: (event.clientX - origin.left) / zoom - start.x, y: (event.clientY - origin.top) / zoom - start.y };
   button.setPointerCapture(event.pointerId);
   button.onpointermove = ({ clientX, clientY }) => {
     const { left, top } = graphBox.getBoundingClientRect();
-    const point = inside({ x: clientX - left - grab.x, y: clientY - top - grab.y });
-    if (!isDragging && Math.hypot(point.x - start.x, point.y - start.y) < DRAG_START) return;
+    const point = inside({ x: (clientX - left) / zoom - grab.x, y: (clientY - top) / zoom - grab.y });
+    if (!isDragging && Math.hypot(point.x - start.x, point.y - start.y) * zoom < DRAG_START) return;
     isDragging = true;
     button.classList.add('dragging');
     positions.set(id, point);
@@ -247,6 +292,7 @@ function renderEdges(lines: SVGSVGElement, badges: HTMLElement) {
   const { edges } = view!.graph;
   const active = selected ?? hovered;
   const isRelated = ({ from, to }: GraphEdge) => from === active || to === active;
+  const isFaded = (edge: GraphEdge) => (active ? !isRelated(edge) : found && !found.has(edge.from) && !found.has(edge.to));
   const marks: HTMLElement[] = [];
   // Draw broken lines and the lines of the selected app last so that other lines do not cover them.
   const order = (edge: GraphEdge) => Number(edge.breakages.length > 0) * 2 + Number(isRelated(edge));
@@ -278,7 +324,7 @@ function renderEdges(lines: SVGSVGElement, badges: HTMLElement) {
     const width = Math.min(4.5, 1.5 + 0.6 * Math.sqrt(Math.max(0, (edge.usages?.length ?? 1) - 1)));
     const line = shape('path', { d, 'stroke-width': related ? Math.max(2.5, width) : width, ...(isBroken ? {} : { stroke: `url(#edge-${index})` }) });
     return shape(
-      'g', { class: [isBroken && 'broken', related ? 'related' : active && 'faded'].filter(Boolean).join(' ') },
+      'g', { class: [isBroken && 'broken', related ? 'related' : isFaded(edge) && 'faded'].filter(Boolean).join(' ') },
       shape('linearGradient', { id: `edge-${index}`, gradientUnits: 'userSpaceOnUse', x1, y1, x2, y2 }, shape('stop', { class: 'host' }), shape('stop', { class: 'remote', offset: 1 })),
       line,
       ...(related && edge.usages?.length ? [shape('path', { d, class: 'flow' })] : []),
@@ -432,6 +478,59 @@ function renderDetail(node: GraphNode): Node[] {
   return nodes;
 }
 
+const searchBox = element('input');
+searchBox.type = 'search';
+searchBox.spellcheck = false;
+searchBox.oninput = () => {
+  if (selected) select(undefined);
+  else render();
+  const [first] = matches();
+  if (first) reveal(first);
+};
+searchBox.onkeydown = (event) => {
+  if (event.isComposing) return;
+  if (event.key === 'Escape') {
+    searchBox.value = '';
+    searchBox.blur();
+    render();
+  } else if (event.key === 'Enter') {
+    const ids = matches();
+    if (!ids.length) return;
+    const id = ids.at((ids.indexOf(selected ?? '') + (event.shiftKey ? -1 : 1)) % ids.length)!;
+    select(id);
+    reveal(id);
+  }
+};
+/** Apps that match the search, from the top of the left column */
+const matches = () => [...(found ?? [])].sort((a, b) => positions.get(a)!.x - positions.get(b)!.x || positions.get(a)!.y - positions.get(b)!.y);
+
+const count = element('span', 'dim');
+count.role = 'status';
+const tool = (path: string, onclick: () => void) => {
+  const button = element('button');
+  button.append(shape('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, shape('path', { d: path })));
+  button.onclick = onclick;
+  return button;
+};
+const zoomOut = tool('M5 12h14', () => setZoom(zoom / 1.25));
+const zoomIn = tool('M5 12h14M12 5v14', () => setZoom(zoom * 1.25));
+const zoomFit = tool('M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5', fitAll);
+const zoomReset = element('button', 'percent');
+zoomReset.onclick = () => setZoom(1);
+tools.append(searchBox, count, element('span', 'zoom', zoomOut, zoomReset, zoomIn, zoomFit));
+
+function renderTools() {
+  tools.hidden = !view?.graph.nodes.length;
+  searchBox.placeholder = searchBox.ariaLabel = text.search;
+  searchBox.title = `${text.search} (/)`;
+  const index = matches().indexOf(selected ?? '');
+  count.textContent = found ? (index < 0 ? text.items(found.size) : `${index + 1}/${found.size}`) : '';
+  zoomReset.textContent = `${Math.round(zoom * 100)}%`;
+  for (const [button, label] of [[zoomOut, text.zoomOut], [zoomReset, text.zoomReset], [zoomIn, text.zoomIn], [zoomFit, text.zoomFit]] as const) button.title = button.ariaLabel = label;
+  zoomOut.disabled = zoom <= MIN_ZOOM;
+  zoomIn.disabled = zoom >= MAX_ZOOM;
+}
+
 const THEMES = {
   system: 'M3 5h18v11H3zM9 20h6M12 16v4',
   light: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4',
@@ -487,7 +586,18 @@ const hover = (id: string | undefined) => {
 };
 graphBox.onpointerover = ({ target }) => hover((target as Element).closest<HTMLElement>('.node')?.dataset.id);
 graphBox.onpointerleave = () => hover(undefined);
-new ResizeObserver(() => view && !isDragging && renderGraph()).observe(graphBox.parentElement!);
+// A pinch on a trackpad arrives as a wheel event with ctrlKey.
+scrollBox.addEventListener('wheel', (event) => {
+  if (!event.ctrlKey) return;
+  event.preventDefault();
+  setZoom(zoom * Math.exp(-Math.max(-50, Math.min(50, event.deltaY)) / 100), event.clientX, event.clientY);
+}, { passive: false });
+document.addEventListener('keydown', (event) => {
+  if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey || event.target === searchBox || tools.hidden) return;
+  event.preventDefault();
+  searchBox.select();
+});
+new ResizeObserver(() => view && !isDragging && renderGraph()).observe(scrollBox);
 const events = new EventSource('/events');
 events.onmessage = ({ data }) => {
   isConnected = true;
