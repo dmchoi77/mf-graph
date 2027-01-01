@@ -98,7 +98,12 @@ function render() {
   renderGraph();
   renderTools();
   const node = nodes.find(({ id }) => id === selected);
+  const focused = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.diff : undefined;
   detail.replaceChildren(...(node ? renderDetail(node) : nodes.length ? renderOverview() : []));
+  for (const code of detail.querySelectorAll<HTMLElement>('.diff')) {
+    code.scrollTop = scrolled.get(code.dataset.diff!) ?? 0;
+    if (code.dataset.diff === focused) code.focus({ preventScroll: true });
+  }
 }
 
 function renderSummary(broken: GraphEdge[]) {
@@ -362,6 +367,32 @@ function files(places: { app: string; location: Location; note?: string }[]) {
   });
 }
 
+/** How far each diff was scrolled. Kept across the redraws on every save, like what is expanded. */
+const scrolled = new Map<string, number>();
+
+/** What changed in the public types of an expose, one block per file */
+function diffs({ id, changes = [] }: GraphNode, key: string) {
+  // Files outside the app are shown from the folder they share with it.
+  const shorten = (file: string) => {
+    const [app, path] = [id.split('/'), file.split('/')];
+    return path.slice(path.findIndex((part, index) => part !== app[index])).join('/');
+  };
+  return changes.filter(({ exposes }) => exposes.includes(key)).map(({ file, movedFrom, isDeleted, lines }) => {
+    const code = element('pre', 'diff', ...lines.map((line) => element('span', { '+': 'added', '-': 'removed', ' ': '' }[line[0] ?? ''] ?? 'gap', line || '⋯')));
+    code.tabIndex = 0;
+    code.ariaLabel = text.typeChanged;
+    const place = (code.dataset.diff = [id, key, file].join('\0'));
+    code.onscroll = () => scrolled.set(place, code.scrollTop);
+    const note = isDeleted ? text.deleted : movedFrom && text.movedFrom(shorten(movedFrom));
+    return element(
+      'div', 'change',
+      isDeleted ? element('span', 'place', shorten(file)) : openLink({ file, line: 1, column: 1 }, 'place', shorten(file)),
+      ...(note ? [element('span', 'note', note)] : []),
+      ...(lines.length ? [code] : []),
+    );
+  });
+}
+
 function reasons(edges: readonly GraphEdge[]) {
   const breakages = edges.flatMap((edge) => edge.breakages.map((breakage) => ({ app: edge.from, location: breakage, reason: text.cause(breakage.cause) })));
   return [...groupBy(breakages, ({ reason }) => reason)].map(([reason, places]) => element('div', 'reason', element('h4', '', reason), ...files(places)));
@@ -467,7 +498,7 @@ function renderDetail(node: GraphNode): Node[] {
   const isOpen = shown.length + outgoing.length <= 3;
   const exposes = shown.map(({ key, changed }) => {
     const used = usages.filter(({ expose }) => expose === key);
-    return fold(key, [key || node.name, ...(changed ? [element('span', 'note changed', text.typeChanged)] : [])], used.length ? text.places(used.length) : text.noUsage, isOpen, ...files(used));
+    return fold(key, [key || node.name, ...(changed ? [element('span', 'note changed', text.typeChanged)] : [])], used.length ? text.places(used.length) : text.noUsage, isOpen, ...diffs(node, key), ...files(used));
   });
   if (exposes.length) nodes.push(section(text.usageByExpose, [element('span', 'note', text.items(exposes.length))], ...exposes));
   const unused = node.exposes.filter((expose) => !shown.includes(expose)).map(({ key }) => key || node.name);

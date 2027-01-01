@@ -1,4 +1,5 @@
 import type { Breakage, Report, Usage } from './check.ts';
+import type { TypeChange } from './contract.ts';
 import type { AppIndex } from './worker.ts';
 
 export interface GraphNode {
@@ -8,6 +9,8 @@ export interface GraphNode {
   stack: string[];
   /** changed tells whether the public types differ from the base */
   exposes: { key: string; changed: boolean }[];
+  /** How the public types of the changed exposes differ from the base */
+  changes?: TypeChange[];
   /** A remote with no source in the workspace, so only its uses are known. exposes only has the ones in use. */
   isExternal: boolean;
   /** The other remotes whose changes altered the types of this one */
@@ -43,7 +46,7 @@ export function buildGraph(apps: readonly AppIndex[], reports: ReadonlyMap<strin
       const changed = new Set(reports.get(dir)?.exposes.filter((expose) => expose.changed).map(({ key }) => key));
       const used = new Set(edges.filter(({ to }) => to === dir).flatMap(({ usages }) => usages?.map(({ expose }) => expose) ?? []));
       const keys = isExternal ? [...used].sort() : exposes;
-      return { id: dir, name: names.get(dir)!, stack, exposes: keys.map((key) => ({ key, changed: changed.has(key) })), isExternal, unreadable, causedBy: reports.get(dir)?.causedBy };
+      return { id: dir, name: names.get(dir)!, stack, exposes: keys.map((key) => ({ key, changed: changed.has(key) })), isExternal, unreadable, causedBy: reports.get(dir)?.causedBy, changes: reports.get(dir)?.changes };
     });
   return { nodes, edges };
 }
