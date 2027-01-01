@@ -1,0 +1,22 @@
+name: Bug report
+description: A connection or issue is missing or wrong, or mf-graph does not run
+labels: [bug]
+body:
+  - type: textarea
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Module Federation config and the code that uses the remote
+      description: The smallest example that shows the problem, or a link to a repository. Remove anything private.
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Versions
+      description: mf-graph, Node.js, bundler and operating system
+      placeholder: mf-graph 0.1.0, Node.js 22.18, Rspack 1.5, macOS 15
+    validations:
+      required: true

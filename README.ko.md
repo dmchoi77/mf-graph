@@ -93,26 +93,9 @@ mf-graph --base origin/main    # main과 갈라진 뒤의 변경을 비교
 
 모든 처리는 이 컴퓨터에서 이루어지고, 화면도 이 컴퓨터에서만 접속할 수 있다.
 
-## 개발
+## 기여하기
 
-Node.js 22.18 이상과 pnpm이 필요하다.
-
-```sh
-pnpm start <폴더>  # 빌드 후 실행. 위의 옵션을 그대로 쓸 수 있다.
-pnpm test         # 빌드 후 전체 테스트
-pnpm lint
-pnpm typecheck
-pnpm check <폴더> <remote> [--base <ref>]    # 브라우저 없이 remote 하나를 검사
-```
-
-| 파일 | 역할 |
-|---|---|
-| `src/federation.ts` | 번들러 설정 분석 |
-| `src/contract.ts` | expose의 공개 타입 생성 |
-| `src/check.ts` | 사용처 탐색과 호환성 검사 |
-| `src/serve.ts`, `src/worker.ts` | CLI 서버와 검사 프로세스 |
-| `src/graph.ts`, `src/page.ts` | 그래프 배치와 화면 |
-| `src/i18n.ts` | 한국어, 영어 문구 |
+[CONTRIBUTING.md](CONTRIBUTING.md)(영어)를 참고한다. 이슈와 PR은 한국어로 써도 된다.
 
 ## 라이선스
 

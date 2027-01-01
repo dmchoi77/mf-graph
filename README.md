@@ -93,26 +93,9 @@ mf-graph --base origin/main    # compare with where you branched off main
 
 Everything runs on your computer, and the page can only be opened from it.
 
-## Development
+## Contributing
 
-Requires Node.js 22.18 or later and pnpm.
-
-```sh
-pnpm start <folder>  # build and run, with the same options as above
-pnpm test            # build and run all tests
-pnpm lint
-pnpm typecheck
-pnpm check <folder> <remote> [--base <ref>]    # check one remote without the browser
-```
-
-| File | Role |
-|---|---|
-| `src/federation.ts` | Analyzes bundler configs |
-| `src/contract.ts` | Generates the public types of exposes |
-| `src/check.ts` | Finds uses and checks compatibility |
-| `src/serve.ts`, `src/worker.ts` | CLI server and checker process |
-| `src/graph.ts`, `src/page.ts` | Graph layout and page |
-| `src/i18n.ts` | English and Korean text |
+See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
