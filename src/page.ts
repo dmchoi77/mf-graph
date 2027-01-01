@@ -30,6 +30,8 @@ const FAR_ZOOM = 0.6;
 
 const [summary, settings, tools, graphBox, detail] = ['summary', 'settings', 'tools', 'graph', 'detail'].map((id) => document.getElementById(id)!) as [HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement];
 const scrollBox = graphBox.parentElement!;
+/** Whether the graph scrolls on its own next to the details. Otherwise the whole page scrolls. */
+const isWide = matchMedia('(min-width: 1150px)');
 let view: ViewState | undefined;
 let isConnected = true;
 let language: Language = pickLanguage([localStorage.getItem('language') ?? '', ...navigator.languages]);
@@ -38,6 +40,8 @@ let selected = sessionStorage.getItem('selected') ?? undefined;
 let hovered: string | undefined;
 let isDragging = false;
 let zoom = Number(sessionStorage.getItem('zoom')) || 1;
+/** How far the graph was dragged past what can be scrolled */
+let pan = { x: 0, y: 0 };
 /** Apps that match the search. undefined if nothing is being searched. */
 let found: Set<string> | undefined;
 
@@ -76,9 +80,18 @@ function select(id: string | undefined) {
   render();
   detail.scrollTop = 0;
   // Scroll to an app selected in the overview or the details if it is outside the visible graph. On a narrow screen that would leave the details.
-  if (id && isPane()) reveal(id);
+  if (id && isWide.matches) reveal(id);
 }
-const reveal = (id: string) => graphBox.querySelector(`.node[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+function reveal(id: string) {
+  const node = graphBox.querySelector(`.node[data-id="${CSS.escape(id)}"]`)!;
+  const [inner, outer] = [node.getBoundingClientRect(), scrollBox.getBoundingClientRect()];
+  // Scrolling cannot reach an app that was dragged out at the top or the left.
+  if (inner.left < outer.left || inner.top < outer.top) {
+    pan = { x: 0, y: 0 };
+    fitCanvas();
+  }
+  node.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
 const nodeOf = (id: string) => view!.graph.nodes.find((node) => node.id === id)!;
 const nameOf = (id: string) => nodeOf(id).name;
 const sum = (edges: readonly GraphEdge[], count: (edge: GraphEdge) => number) => edges.reduce((total, edge) => total + count(edge), 0);
@@ -221,8 +234,9 @@ function fitCanvas() {
   const height = Math.max(0, ...points.map(({ y }) => y + NODE_HEIGHT));
   // A transform does not change the space the graph takes up, so the margins do.
   Object.assign(graphBox.style, {
-    width: `${width}px`, height: `${height}px`, transform: zoom === 1 ? '' : `scale(${zoom})`, marginRight: `${width * (zoom - 1)}px`, marginBottom: `${height * (zoom - 1)}px`,
+    width: `${width}px`, height: `${height}px`, transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`, marginRight: `${width * (zoom - 1)}px`, marginBottom: `${height * (zoom - 1)}px`,
   });
+  scrollBox.style.backgroundPosition = `${pan.x}px ${pan.y}px`;
 }
 
 /** Zooms while keeping the point at x and y of the window in place, or the middle of the visible graph if omitted. */
@@ -240,13 +254,51 @@ function setZoom(next: number, x?: number, y?: number) {
   scrollBox.scrollLeft += after.left + point.x * zoom - anchorX;
   scrollBox.scrollTop += after.top + point.y * zoom - anchorY;
   // On a narrow screen the page scrolls instead of the graph.
-  if (!isPane()) window.scrollBy(0, after.top + point.y * zoom - anchorY);
+  if (!isWide.matches) window.scrollBy(0, after.top + point.y * zoom - anchorY);
 }
-/** Whether the graph scrolls on its own, next to the details */
-const isPane = () => getComputedStyle(scrollBox).overflowY === 'auto' && scrollBox.scrollHeight > scrollBox.clientHeight;
+
+/** Moves the view by dragging the background. What cannot be scrolled moves the graph itself, so this also works when everything fits. */
+function startPan(event: PointerEvent) {
+  const box = scrollBox.getBoundingClientRect();
+  const isScrollbar = event.clientX >= box.left + scrollBox.clientWidth || event.clientY >= box.top + scrollBox.clientHeight;
+  if (event.button !== 0 || event.pointerType === 'touch' || isScrollbar || (event.target as Element).closest('.node')) return;
+  let [x, y] = [event.clientX, event.clientY];
+  scrollBox.setPointerCapture(event.pointerId);
+  scrollBox.classList.add('panning');
+  scrollBox.onpointermove = ({ clientX, clientY }) => {
+    // First undo an earlier move of the graph, then scroll, and move the graph by what is left.
+    const move = (by: number, moved: number, limit: number, scroll: (by: number) => number) => {
+      const undone = moved * by < 0 ? Math.sign(by) * Math.min(Math.abs(by), Math.abs(moved)) : 0;
+      const rest = by - undone - scroll(by - undone);
+      return Math.max(-limit, Math.min(limit, moved + undone + rest));
+    };
+    const next = {
+      x: move(clientX - x, pan.x, box.width / 2, (by) => {
+        const before = scrollBox.scrollLeft;
+        scrollBox.scrollLeft -= by;
+        return before - scrollBox.scrollLeft;
+      }),
+      y: move(clientY - y, pan.y, isWide.matches ? box.height / 2 : 0, (by) => {
+        const before = scrollBox.scrollTop + window.scrollY;
+        scrollBox.scrollTop -= by;
+        if (!isWide.matches) window.scrollBy(0, -by);
+        return before - scrollBox.scrollTop - window.scrollY;
+      }),
+    };
+    [x, y] = [clientX, clientY];
+    if (next.x === pan.x && next.y === pan.y) return;
+    pan = next;
+    fitCanvas();
+  };
+  scrollBox.onlostpointercapture = () => {
+    scrollBox.onpointermove = scrollBox.onlostpointercapture = null;
+    scrollBox.classList.remove('panning');
+  };
+}
 
 /** Zooms out until every app is visible. Never zooms in past 100%. */
 function fitAll() {
+  pan = { x: 0, y: 0 };
   const columns = layout(view!.graph).length;
   const style = getComputedStyle(scrollBox);
   const height = Math.min(scrollBox.clientHeight, innerHeight) - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
@@ -586,6 +638,7 @@ const hover = (id: string | undefined) => {
 };
 graphBox.onpointerover = ({ target }) => hover((target as Element).closest<HTMLElement>('.node')?.dataset.id);
 graphBox.onpointerleave = () => hover(undefined);
+scrollBox.onpointerdown = startPan;
 // A pinch on a trackpad arrives as a wheel event with ctrlKey.
 scrollBox.addEventListener('wheel', (event) => {
   if (!event.ctrlKey && !event.metaKey) return;

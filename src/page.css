@@ -47,7 +47,8 @@ h1 { margin: 0; padding-right: 24px; border-right: 1px solid var(--line); font-s
 .legend .broken { border-image: none; border-color: var(--bad); }
 .problem { flex-basis: 100%; margin: 0; color: var(--warning); white-space: pre-wrap; }
 
-#scroll { overflow-x: auto; padding: 20px 24px 28px; background: radial-gradient(circle, color-mix(in srgb, var(--dim) 24%, transparent) 1px, transparent 1.2px) 0 0 / 22px 22px local; }
+#scroll { overflow-x: auto; cursor: grab; -webkit-user-select: none; user-select: none; padding: 20px 24px 28px; background: radial-gradient(circle, color-mix(in srgb, var(--dim) 24%, transparent) 1px, transparent 1.2px) 0 0 / 22px 22px local; }
+#scroll.panning, #scroll.panning .node { cursor: grabbing; }
 #graph { position: relative; transform-origin: 0 0; }
 #graph > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .heading { position: absolute; top: -4px; display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 650; white-space: nowrap; }
@@ -129,7 +130,7 @@ circle.remote { fill: var(--remote); }
   body { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 440px; height: 100vh; }
   header { grid-column: 1 / -1; }
   #scroll, #detail { overflow: auto; }
-  #scroll { grid-area: 2 / 1; padding-bottom: 76px; }
+  #scroll { grid-area: 2 / 1; padding-bottom: 76px; scrollbar-gutter: stable; }
   #detail { grid-area: 2 / 2; }
   #tools { grid-area: 2 / 1; place-self: end start; position: relative; margin: 0 0 16px 16px; padding: 5px; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 2px 4px rgb(0 0 0 / 0.06), 0 10px 24px rgb(0 0 0 / 0.12); }
   #detail { border-top: 0; border-left: 1px solid var(--line); }
