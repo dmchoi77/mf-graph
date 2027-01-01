@@ -79,7 +79,7 @@ In CI, install packages first and fetch the history that `--base` needs, e.g. `f
 
 - Click an app to see the apps it affects and the uses of each expose. Click a file name or line number to open it in your editor.
 - Search for an app or an expose with `/`, and press Enter to go through the results.
-- Zoom with the buttons, a pinch on the trackpad, or Ctrl and the mouse wheel. The last button shows every app at once.
+- Zoom with the buttons, a pinch on the trackpad, or the mouse wheel while holding ⌘ or Ctrl. The last button shows every app at once.
 - Drag apps to move them. They stay where you put them when you reopen the page on the same port.
 - Switch the theme and language (English, 한국어) at the top right.
 

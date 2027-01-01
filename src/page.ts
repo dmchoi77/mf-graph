@@ -588,9 +588,11 @@ graphBox.onpointerover = ({ target }) => hover((target as Element).closest<HTMLE
 graphBox.onpointerleave = () => hover(undefined);
 // A pinch on a trackpad arrives as a wheel event with ctrlKey.
 scrollBox.addEventListener('wheel', (event) => {
-  if (!event.ctrlKey) return;
+  if (!event.ctrlKey && !event.metaKey) return;
   event.preventDefault();
-  setZoom(zoom * Math.exp(-Math.max(-50, Math.min(50, event.deltaY)) / 100), event.clientX, event.clientY);
+  // Scrolling moves much further than a pinch. One notch of a wheel zooms by about 20%.
+  const step = event.deltaY / (event.ctrlKey ? 100 : 300);
+  setZoom(zoom * Math.exp(-Math.max(-0.2, Math.min(0.2, step))), event.clientX, event.clientY);
 }, { passive: false });
 document.addEventListener('keydown', (event) => {
   if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey || event.target === searchBox || tools.hidden) return;
