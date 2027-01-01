@@ -77,7 +77,7 @@ In CI, install packages first and fetch the history that `--base` needs, e.g. `f
 | `indirect` | An app that may be affected through another app |
 | `not type-checked` | A use was found, but its types could not be compared. |
 
-- Click an app to see the apps it affects and the uses of each expose. Click a file name or line number to open it in your editor.
+- Click an app to see the apps it affects, the uses of each expose, and how the types of changed exposes differ from the base. Click a file name or line number to open it in your editor.
 - Search for an app or an expose with `/`, and press Enter to go through the results.
 - Zoom with the buttons, a pinch on the trackpad, or the mouse wheel while holding ⌘ or Ctrl. The last button shows every app at once.
 - Drag the background to move around, and drag apps to rearrange them. They stay where you put them when you reopen the page on the same port.

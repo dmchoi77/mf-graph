@@ -169,6 +169,13 @@ section.broken .row .note-text, .row.broken .note-text { color: var(--bad); font
 .note.remote { background: color-mix(in srgb, var(--remote) 15%, transparent); color: var(--remote); font-weight: 600; }
 .note.changed { background: color-mix(in srgb, var(--warning) 16%, transparent); color: var(--warning); }
 pre { margin: 6px 0 0; font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9em; overflow-y: auto; }
+.change { margin: 10px 8px 0 27px; }
+.change .note { margin-left: 8px; }
+.diff { max-height: 20em; border: 1px solid var(--line); border-radius: 6px; }
+.diff span { display: block; min-height: 1.5em; padding: 0 8px 0 calc(8px + 1ch); text-indent: -1ch; }
+.diff .added { background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.diff .removed { background: color-mix(in srgb, var(--bad) 12%, transparent); }
+.diff .gap { color: var(--dim); }
 details { margin: 2px -8px 0; }
 summary { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 8px; cursor: pointer; list-style: none; }
 summary::-webkit-details-marker { display: none; }

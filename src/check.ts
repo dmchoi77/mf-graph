@@ -2,7 +2,7 @@ import { getHeapStatistics } from 'node:v8';
 import ts from 'typescript';
 import {
   configOf, createHost, declarationOptions, emitDeclaration, exposeKey, exposeText, findPackage, importsOf, openRemote, readTsConfigs, removeAmbientRemotes, resolvedTo,
-  resolveExpose, reuseProgram, sameContract, VIRTUAL_SUFFIX, type Contract, type LinkedApp, type ProgramSlot, type RemoteState, type SourceCache,
+  resolveExpose, reuseProgram, sameContract, VIRTUAL_SUFFIX, type Contract, type LinkedApp, type ProgramSlot, type RemoteState, type SourceCache, type TypeChange, typeChanges,
 } from './contract.ts';
 import { externalRemotes, findEntries, loadApps, remoteNamed, wasEntry, type FederationApp } from './federation.ts';
 import { moveFolders, overlaySystem, sourcePath, type FileSystem, type Overlay } from './files.ts';
@@ -40,6 +40,8 @@ export interface Report {
   dir: string;
   /** source is the actual file; changed tells whether the public types differ from the base */
   exposes: { key: string; source: string; changed: boolean }[];
+  /** How the public types of the changed exposes differ from the base */
+  changes?: TypeChange[];
   hosts: HostReport[];
   /** Folders of the other remotes used here that changed, when the public types of this remote were not edited directly */
   causedBy?: string[];
@@ -270,6 +272,7 @@ export class Checker {
       ...report,
       ...(causedBy.length ? { causedBy } : {}),
       exposes: exposes((key) => changed.has(key)),
+      ...(baseContract && changed.size ? { changes: typeChanges(baseContract, contract, changed, sys) } : {}),
       hosts: checkHosts(skipUnchanged && nothingToCheck ? undefined : { contract, baseContract: changed.size ? baseContract : undefined, changed, removed }),
     };
   }

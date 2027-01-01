@@ -1,7 +1,7 @@
 import { dirname, extname, join, resolve } from 'node:path';
 import ts from 'typescript';
 import type { FederationApp } from './federation.ts';
-import { COMPONENTS, type FileSystem } from './files.ts';
+import { COMPONENTS, sourcePath, type FileSystem } from './files.ts';
 
 /** Public types of each expose, generated with the tsconfig of the remote. */
 export interface Contract {
@@ -227,16 +227,143 @@ export function sameContract(a: Contract, b: Contract): boolean {
 
 /** All public types of the expose, including the internal types they refer to. undefined if it has no types. */
 export function exposeText(contract: Contract, key: string): string | undefined {
+  const reached = exposeFiles(contract, key);
+  return reached.length ? reached.toSorted().map((file) => `${file}\n${contract.files.get(file)}`).join('\n') : undefined;
+}
+
+const reachedFiles = new WeakMap<Contract, Map<string, string[]>>();
+
+/** The virtual files that make up the public types of the expose, starting with its own. Empty if it has no types. */
+function exposeFiles(contract: Contract, key: string): readonly string[] {
+  const known = reachedFiles.get(contract) ?? new Map<string, string[]>();
+  reachedFiles.set(contract, known);
+  if (known.has(key)) return known.get(key)!;
   const entry = contract.entries.get(key);
-  if (!entry) return undefined;
-  const reached = new Set([entry]);
+  const reached = new Set(entry ? [entry] : []);
   for (const file of reached) {
     for (const specifier of importsOf(contract.files.get(file)!)) {
       const target = contract.resolve(specifier, file)?.resolvedModule?.resolvedFileName;
       if (target && contract.files.has(target)) reached.add(target);
     }
   }
-  return [...reached].sort().map((file) => `${file}\n${contract.files.get(file)}`).join('\n');
+  known.set(key, [...reached]);
+  return known.get(key)!;
+}
+
+/** How the public types in one file changed */
+export interface TypeChange {
+  /** The actual source file */
+  file: string;
+  /** The file the expose pointed to at the base, if it points to another one now */
+  movedFrom?: string;
+  /** true if the file no longer exists */
+  isDeleted?: boolean;
+  /** The exposes whose types include this file */
+  exposes: string[];
+  /**
+   * Changed lines starting with '+' or '-', with a few lines starting with ' ' around them. An empty string stands for lines that were left out.
+   * Empty if the file was only moved.
+   */
+  lines: string[];
+}
+
+/** What changed in the public types of the exposes. A file that several exposes share is listed once. */
+export function typeChanges(before: Contract, after: Contract, keys: Iterable<string>, sys: ts.System): TypeChange[] {
+  const actual = (file: string) => sourcePath(file.slice(0, -VIRTUAL_SUFFIX.length));
+  const changes = new Map<string, TypeChange>();
+  for (const key of keys) {
+    const [old, now] = [exposeFiles(before, key), exposeFiles(after, key)];
+    const [from, to] = [old[0], now[0]!];
+    const pairs = new Map<string, string | undefined>([...now, ...old].map((file) => [file, file]));
+    // Compare the old and the new file of an expose with each other, unless one of them is still part of its types, as with a file that re-exports the other.
+    const isMoved = from !== undefined && from !== to && !old.includes(to) && !now.includes(from);
+    if (isMoved) pairs.delete(from);
+    if (isMoved || !from) pairs.set(to, from);
+    for (const [file, previous] of pairs) {
+      const id = `${previous}\0${file}`;
+      const known = changes.get(id);
+      if (known) known.exposes.push(key);
+      else {
+        changes.set(id, {
+          file: actual(file), exposes: [key], lines: diffLines(previous && before.files.get(previous), after.files.get(file)),
+          ...(previous && previous !== file ? { movedFrom: actual(previous) } : {}),
+          ...(sys.fileExists(actual(file)) ? {} : { isDeleted: true }),
+        });
+      }
+    }
+  }
+  return [...changes.values()].filter(({ lines, movedFrom }) => lines.length || movedFrom);
+}
+
+const CONTEXT = 2;
+const MAX_DIFF_LINES = 200;
+/** Lines removed or added in a row beyond this are left out, so that a long removal does not hide what replaced it. */
+const MAX_RUN = 50;
+/** Above this number of changed lines, show everything between the first and the last one as replaced. */
+const MAX_EDITS = 1000;
+
+function diffLines(before = '', after = ''): string[] {
+  if (before === after) return [];
+  const isClosed = [before, after].every((text) => !text || text.endsWith('\n'));
+  const [a, b] = [before, after].map((text) => (text ? (isClosed ? text.slice(0, -1) : text).split('\n') : [])) as [string[], string[]];
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+  let same = 0;
+  while (same < a.length - start && same < b.length - start && a.at(-1 - same) === b.at(-1 - same)) same++;
+  const end = a.length - same;
+  const mark = (sign: string, lines: string[]) => lines.map((line) => sign + line);
+  const all = [...mark(' ', a.slice(Math.max(0, start - CONTEXT), start)), ...editLines(a.slice(start, end), b.slice(start, b.length - same)), ...mark(' ', a.slice(end, end + CONTEXT))];
+
+  const shown: string[] = [];
+  const leaveOut = () => shown.at(-1) !== '' && shown.push('');
+  for (let from = 0, to = 0; from < all.length; from = to) {
+    const sign = all[from]![0];
+    while (to < all.length && all[to]![0] === sign) to++;
+    const isContext = sign === ' ' && from > 0 && to < all.length;
+    const [head, tail] = isContext ? [CONTEXT, CONTEXT] : [MAX_RUN, 0];
+    for (let index = from; index < to; index++) {
+      if (index < from + head || index >= to - tail) shown.push(all[index]!);
+      else leaveOut();
+    }
+  }
+  return shown.length > MAX_DIFF_LINES ? [...shown.slice(0, MAX_DIFF_LINES), ''] : shown;
+}
+
+/** The shortest list of removed, added and unchanged lines that turns old into now (Myers' algorithm) */
+function editLines(old: string[], now: string[]): string[] {
+  const limit = Math.min(MAX_EDITS, old.length + now.length);
+  /** Diagonal (x - y) + limit + 1 → the furthest line of old reached with this many edits */
+  const furthest = new Int32Array(2 * limit + 3);
+  const at = (diagonal: number, from: Int32Array = furthest) => from[diagonal + limit + 1]!;
+  const isAdded = (diagonal: number, edits: number, from: Int32Array = furthest) => diagonal === -edits || (diagonal !== edits && at(diagonal - 1, from) < at(diagonal + 1, from));
+  const history: Int32Array[] = [];
+  for (let edits = 0; edits <= limit; edits++) {
+    history.push(furthest.slice());
+    for (let diagonal = -edits; diagonal <= edits; diagonal += 2) {
+      let x = isAdded(diagonal, edits) ? at(diagonal + 1) : at(diagonal - 1) + 1;
+      while (x < old.length && x - diagonal < now.length && old[x] === now[x - diagonal]) x++;
+      furthest[diagonal + limit + 1] = x;
+      if (x < old.length || x - diagonal < now.length) continue;
+
+      const lines: string[] = [];
+      let y = x - diagonal;
+      for (let step = edits; step >= 0; step--) {
+        const from = history[step]!;
+        const added = isAdded(x - y, step, from);
+        const previous = step ? (added ? at(x - y + 1, from) : at(x - y - 1, from)) : 0;
+        const startX = step ? (added ? previous : previous + 1) : 0;
+        while (x > startX) {
+          lines.push(` ${old[--x]}`);
+          y--;
+        }
+        if (!step) break;
+        if (added) lines.push(`+${now[--y]}`);
+        else lines.push(`-${old[--x]}`);
+      }
+      return lines.reverse();
+    }
+  }
+  return [...old.map((line) => `-${line}`), ...now.map((line) => `+${line}`)];
 }
 
 /** `declare module 'cart/…'` takes precedence over the actual types, so blank it out without moving anything. */
