@@ -23,7 +23,17 @@ Requires Node.js 20.11 or later. Run it in the project you want to look at.
 npx mf-graph
 ```
 
-Your browser opens, and the page updates whenever you save a file or commit. To keep it in your project, run `npm install -D mf-graph`.
+Your browser opens, and the page updates whenever you save a file or commit.
+
+To keep it in your project, run `npm install -D mf-graph` and add a script. Then run `npm run graph`.
+
+```json
+{
+  "scripts": {
+    "graph": "mf-graph --base origin/main"
+  }
+}
+```
 
 ## Usage
 

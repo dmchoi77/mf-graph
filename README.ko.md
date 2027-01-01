@@ -23,7 +23,17 @@ Node.js 20.11 이상이 필요하다. 살펴볼 프로젝트에서 실행한다.
 npx mf-graph
 ```
 
-브라우저가 열리고, 파일을 저장하거나 커밋할 때마다 화면이 갱신된다. 프로젝트에 설치해 두려면 `npm install -D mf-graph`를 쓴다.
+브라우저가 열리고, 파일을 저장하거나 커밋할 때마다 화면이 갱신된다.
+
+프로젝트에 설치해 두려면 `npm install -D mf-graph`를 실행하고 스크립트를 추가한다. 그다음 `npm run graph`로 실행한다.
+
+```json
+{
+  "scripts": {
+    "graph": "mf-graph --base origin/main"
+  }
+}
+```
 
 ## 사용법
 
