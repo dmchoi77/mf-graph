@@ -106,3 +106,21 @@ test('--check prints the result and ends with an exit code', { timeout: 60_000 }
   // Nothing to check also means that the folder is wrong.
   assert.equal(spawnSync(process.execPath, [join(project, 'dist/serve.js'), join(root, 'apps/cart/src'), '--check']).status, 1);
 });
+
+test('--check does not say that there are no issues when packages are missing', { timeout: 60_000 }, (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'mf-missing-')));
+  t.after(() => rmSync(root, { recursive: true }));
+  cpSync(join(project, 'fixtures/shop'), root, { recursive: true });
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: root, stdio: 'ignore' });
+  git('init');
+  git('add', '.');
+  git('commit', '-m', 'base');
+  const button = join(root, 'cart/src/Button.tsx');
+  writeFileSync(button, readFileSync(button, 'utf8').replace('label: string;', 'label: string;\n  size?: number;'));
+
+  const result = spawnSync(process.execPath, [join(project, 'dist/serve.js'), root, '--check'], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'en_US.UTF-8' } });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /could not be found may be missed: react/);
+  assert.match(result.stdout, /Some parts could not be checked \(compared with HEAD\)/);
+  assert.doesNotMatch(result.stdout, /No compatibility issues/);
+});

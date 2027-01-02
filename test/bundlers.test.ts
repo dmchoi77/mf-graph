@@ -108,6 +108,34 @@ test('in a JS app without a tsconfig, finds only removed exposes and marks prop 
   assert.deepEqual(removed.breakages.map(({ line }) => line), [1]);
 });
 
+test('finds uses in JS files that the tsconfig leaves out', (t) => {
+  const webpack = (options: string) => `module.exports = { plugins: [new ModuleFederationPlugin(${options})] };`;
+  const host = (name: string) => webpack(`{ name: '${name}', remotes: { jscart: 'jscart@http://x/remoteEntry.js' } }`);
+  const app = `import Button from 'jscart/Button';\nexport default () => <Button label="a" />;`;
+  const root = workspace(t, {
+    'tsconfig.json': '{ "compilerOptions": { "strict": true } }',
+    'jscart/package.json': '{}',
+    'jscart/webpack.config.js': webpack(`{ name: 'jscart', exposes: { './Button': './src/Button' } }`),
+    'jscart/src/Button.jsx': 'export default ({ label }) => <b>{label}</b>;',
+    // Falls back to the tsconfig of the root, which only covers the .ts file.
+    'inherits/package.json': '{}',
+    'inherits/webpack.config.js': host('inherits'),
+    'inherits/rsbuild.config.ts': 'export default {};',
+    'inherits/src/App.jsx': app,
+    'inherits/dist/main.js': app,
+    'owns/package.json': '{}',
+    'owns/webpack.config.js': host('owns'),
+    'owns/tsconfig.json': '{ "compilerOptions": { "jsx": "react-jsx" }, "include": ["src"], "exclude": ["src/old"] }',
+    'owns/src/index.ts': 'export {};',
+    'owns/src/App.jsx': app,
+    'owns/src/old/App.jsx': app,
+  });
+  const edit = new Map([[join(root, 'jscart/webpack.config.js'), webpack(`{ name: 'jscart', exposes: {} }`)]]);
+  const { hosts } = checkRemote(root, 'jscart', new Map(), edit);
+  const places = hosts.flatMap(({ breakages }) => breakages.map(({ file, line }) => `${relative(root, file)}:${line}`));
+  assert.deepEqual(places.sort(), ['inherits/src/App.jsx:1', 'owns/src/App.jsx:1']);
+});
+
 test('does not treat an unreadable expose path as removed, and reads path.resolve', (t) => {
   const config = (target: string) => `module.exports = { plugins: [new ModuleFederationPlugin({ name: 'cart', exposes: { './Button': ${target} } })] };`;
   const root = workspace(t, {
@@ -136,6 +164,19 @@ test('does not infer local paths and actual packages that contain a remote name 
   const { places, report } = broken(root, { 'cart/src/Button.tsx': button('text') });
   assert.deepEqual(places, ['shell/src/Header.tsx:3']);
   assert.deepEqual(report.hosts.flatMap(({ usages }) => usages).filter(({ file }) => file.endsWith('remotes.ts')).length, 1);
+});
+
+test('infers a remote whose name is also the name of its installed workspace package', (t) => {
+  const config = (keys: string) => `module.exports = { plugins: [new ModuleFederationPlugin({ name: 'cart', exposes: ${keys} })] };`;
+  const root = workspace(t, {
+    'cart/package.json': '{ "name": "cart" }',
+    'cart/webpack.config.js': config(exposes),
+    'shell/webpack.config.js': `module.exports = { plugins: [new ModuleFederationPlugin({ name: 'shell', remotes: getRemotes() })] };`,
+    'shell/node_modules/.package-lock.json': '{}',
+  });
+  symlinkSync(join(root, 'cart'), join(root, 'shell/node_modules/cart'));
+  assert.deepEqual(broken(root, { 'cart/src/Button.tsx': button('text') }).places, ['shell/src/Header.tsx:3']);
+  assert.ok(broken(root, { 'cart/webpack.config.js': config('{}') }).places.includes('shell/src/remotes.ts:3'));
 });
 
 test('links remotes with computed names to the imports in hosts', (t) => {

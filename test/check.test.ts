@@ -90,6 +90,15 @@ test('does not report host code that was fixed along with the remote', () => {
   assert.deepEqual(broken(report), ['admin/src/Cart.tsx:3']);
 });
 
+test('reports a new issue in a place that already had another error', () => {
+  const button = join(shop, 'cart/src/Button.tsx');
+  // The hosts pass a string, so their label already has an error at the base.
+  const base = readFileSync(button, 'utf8').replace('label: string;', 'label: number;');
+  const places = (current: string) => broken(checkRemote(shop, 'cart', new Map([[button, base]]), new Map([[button, current]])));
+  assert.deepEqual(places(base.replaceAll('label', 'text')), ['admin/src/Cart.tsx:3', 'shell/src/Header.tsx:3']);
+  assert.deepEqual(places(base.replace('label: number;', 'label: number;\n  size?: number;')), []);
+});
+
 test('reads the external form of remotes', () => {
   const report = check(
     ['admin/module-federation.config.ts', "name: 'cart', entry: '", "external: 'cart@"],
