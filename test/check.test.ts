@@ -97,6 +97,7 @@ test('reports a new issue in a place that already had another error', () => {
   const places = (current: string) => broken(checkRemote(shop, 'cart', new Map([[button, base]]), new Map([[button, current]])));
   assert.deepEqual(places(base.replaceAll('label', 'text')), ['admin/src/Cart.tsx:3', 'shell/src/Header.tsx:3']);
   assert.deepEqual(places(base.replace('label: number;', 'label: number;\n  size?: number;')), []);
+  assert.deepEqual(places(base.replace('label: number;', 'label: number | boolean;')), []);
 });
 
 test('reads the external form of remotes', () => {

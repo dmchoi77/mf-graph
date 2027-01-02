@@ -367,14 +367,14 @@ export class Checker {
           const baseSource = baseView.program.getSourceFile(file);
           if (!source || !baseSource) continue;
           const errors = typeErrors(view.program.getSemanticDiagnostics(source), aliases);
-          const existing = new Set(errors.length ? typeErrors(baseView.program.getSemanticDiagnostics(baseSource), aliases).map(({ start }) => start) : []);
+          const existing = new Set(errors.length ? typeErrors(baseView.program.getSemanticDiagnostics(baseSource), aliases).map(errorKey) : []);
           if (existing.size) {
             warnings.push(`${app.name}: existing type errors (${existing.size}) may hide new breakages: ${sourcePath(file).slice(app.dir.length + 1)}`);
           }
           for (const error of errors) {
             const specifier = source.text.slice(error.start + 1, error.start + error.length - 1);
             if (error.code === 2307 && !specifier.startsWith('.')) missing.add(specifier);
-            if (existing.has(error.start)) continue;
+            if (existing.has(errorKey(error))) continue;
             report.breakages.push({
               ...locate(source, error.start),
               message: ts.flattenDiagnosticMessageText(error.messageText, '\n'),
@@ -619,6 +619,12 @@ function causeOf({ messageText, code }: ts.Diagnostic): Cause {
 function findUsages(
   sources: readonly ts.SourceFile[],
   aliases: string[],
+/** Tells a new error from an existing one in the same place. The text of other errors also changes when a type is only widened, so it is not compared. */
+function errorKey(error: ts.DiagnosticWithLocation): string {
+  const { kind, name } = causeOf(error);
+  return JSON.stringify([error.start, kind, kind === 'other' ? '' : name]);
+}
+
   remoteName: string,
   types?: { program: ts.Program; contract: Contract },
 ): Usage[] {
