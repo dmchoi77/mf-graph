@@ -167,10 +167,14 @@ export class Checker {
           if (index < 0 || specifier.startsWith('.')) continue;
           const alias = parts.slice(0, index + 1).join('/');
           if (app.remotes.has(alias) || local.has(alias)) continue;
-          found.set(alias, nameOf(parts[index]!)!);
+          const name = nameOf(parts[index]!)!;
+          found.set(alias, name);
           const target = ts.resolveModuleName(specifier, file, config.options, sys).resolvedModule;
-          // Downloaded remote types (@mf-types) resolve to .d.ts.
-          const isLocal = target ? target.isExternalLibraryImport || !/\.d\.[cm]?ts$/.test(target.resolvedFileName) : findPackage(alias, app, sys);
+          const installed = target ? undefined : findPackage(alias, app, sys);
+          // Workspaces also install the remote itself as a package. Downloaded remote types (@mf-types) resolve to .d.ts.
+          const isLocal = target
+            ? target.isExternalLibraryImport || !/\.d\.[cm]?ts$/.test(target.resolvedFileName)
+            : installed && !others.some((other) => other.name === name && other.dir === sys.realpath!(installed));
           if (isLocal) local.add(alias);
         }
       }
