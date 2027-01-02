@@ -129,11 +129,18 @@ test('finds uses in JS files that the tsconfig leaves out', (t) => {
     'owns/src/index.ts': 'export {};',
     'owns/src/App.jsx': app,
     'owns/src/old/App.jsx': app,
+    'references/package.json': '{}',
+    'references/webpack.config.js': host('references'),
+    'references/tsconfig.json': '{ "files": [], "references": [{ "path": "./tsconfig.node.json" }, { "path": "./tsconfig.app.json" }] }',
+    'references/tsconfig.node.json': '{ "include": ["vite.config.ts"] }',
+    'references/tsconfig.app.json': '{ "include": ["src"] }',
+    'references/vite.config.ts': 'export default {};',
+    'references/src/App.jsx': app,
   });
   const edit = new Map([[join(root, 'jscart/webpack.config.js'), webpack(`{ name: 'jscart', exposes: {} }`)]]);
   const { hosts } = checkRemote(root, 'jscart', new Map(), edit);
   const places = hosts.flatMap(({ breakages }) => breakages.map(({ file, line }) => `${relative(root, file)}:${line}`));
-  assert.deepEqual(places.sort(), ['inherits/src/App.jsx:1', 'owns/src/App.jsx:1']);
+  assert.deepEqual(places.sort(), ['inherits/src/App.jsx:1', 'owns/src/App.jsx:1', 'references/src/App.jsx:1']);
 });
 
 test('does not treat an unreadable expose path as removed, and reads path.resolve', (t) => {

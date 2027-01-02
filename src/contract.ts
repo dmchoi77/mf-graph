@@ -411,17 +411,25 @@ export const resolvedTo = (resolvedFileName: string): ts.ResolvedModuleWithFaile
 export function readTsConfigs(app: FederationApp, sys: ts.System, customConditions: readonly string[] = []): ts.ParsedCommandLine[] {
   const host = { ...sys, onUnRecoverableConfigFileDiagnostic: () => {} };
   const extensions = COMPONENTS.map((extension) => ({ extension, isMixedContent: true, scriptKind: ts.ScriptKind.Deferred }));
-  const parse = (path: string): ts.ParsedCommandLine[] => {
-    const config = ts.getParsedCommandLineOfConfigFile(path, undefined, host, undefined, undefined, extensions);
+  const parse = (path: string, overrides?: ts.CompilerOptions): ts.ParsedCommandLine[] => {
+    const config = ts.getParsedCommandLineOfConfigFile(path, overrides, host, undefined, undefined, extensions);
     if (!config) return [];
     config.fileNames = config.fileNames.filter((file) => file.startsWith(`${app.dir}/`));
     if (config.fileNames.length) return [config];
-    return (config.projectReferences ?? []).flatMap((reference) => parse(ts.resolveProjectReferencePath(reference)));
+    return (config.projectReferences ?? []).flatMap((reference) => parse(ts.resolveProjectReferencePath(reference), overrides));
   };
   let configs: ts.ParsedCommandLine[] = [];
   for (let dir = app.dir; dir.startsWith(app.root) && !configs.length; dir = dirname(dir)) {
     const path = join(dir, 'tsconfig.json');
-    if (sys.fileExists(path)) configs = parse(path);
+    if (!sys.fileExists(path)) continue;
+    configs = parse(path);
+    if (!configs.length) continue;
+    // JS files the tsconfig leaves out get a config of their own, so that the options TS files are checked with do not change.
+    const known = new Set(configs.flatMap(({ fileNames }) => fileNames));
+    for (const config of parse(path, { allowJs: true })) {
+      config.fileNames = config.fileNames.filter((file) => !known.has(file) && !/^(dist|build)\//.test(file.slice(app.dir.length + 1)));
+      if (config.fileNames.length) configs.push(config);
+    }
   }
   if (!configs.length) {
     const compilerOptions = { allowJs: true, jsx: 'react-jsx', module: 'esnext', moduleResolution: 'bundler', strict: false };
