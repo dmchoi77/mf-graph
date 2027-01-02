@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Report } from '../src/check.ts';
-import { buildGraph, indirectHosts, layout, overview, rowsOf, search, type Graph } from '../src/graph.ts';
+import { buildGraph, indirectHosts, layout, overview, rowsOf, search, verdict, type Graph } from '../src/graph.ts';
 
 /** Apps marked with '*' have exposes. */
 function graph(names: string[], links: [from: string, to: string][]): Graph {
@@ -99,4 +99,21 @@ test('searches apps by name and by expose, ignoring case and outer spaces', () =
   assert.deepEqual([...search(shop, 'butt')], ['cart']);
   assert.deepEqual([...search(shop, 'ar')], ['cart', 'search']);
   assert.deepEqual([...search(shop, 'none'), ...search(shop, ' ')], []);
+});
+
+test('says what finding no issues means', () => {
+  const use = { file: '/w/shell/App.tsx', line: 1, column: 1, expose: 'A' };
+  const shop = graph(['shell', 'cart*', 'unused*'], [['shell', 'cart']]);
+  assert.equal(verdict(shop), 'noUses');
+  assert.equal(verdict(graph(['cart*'], [])), 'noUses');
+  shop.edges[0]!.usages = [use];
+  assert.equal(verdict(shop), 'noBreakage');
+  shop.nodes[0]!.unchecked = ['reason'];
+  assert.equal(verdict(shop), 'incomplete');
+
+  // Uses of a remote outside the repository cannot be checked.
+  const external = graph(['shell', 'cart*'], [['shell', 'cart']]);
+  external.nodes[1]!.isExternal = true;
+  external.edges[0]!.usages = [use];
+  assert.equal(verdict(external), 'nothingToCheck');
 });

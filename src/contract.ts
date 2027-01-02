@@ -478,15 +478,16 @@ export function findPackage(name: string, app: FederationApp, sys: ts.System): s
   return undefined;
 }
 
-/** Reuses files with the same content from the cache. Only programs with the same options may share a cache. */
+/** Reuses files with the same content from the cache. TypeScript stores results that depend on the options in a file, so they are only shared between programs with the same options. */
 export function createHost(options: ts.CompilerOptions, sys: FileSystem, cache: SourceCache): ts.CompilerHost {
   const host = ts.createCompilerHost(options, true);
   host.fileExists = sys.fileExists;
   host.readFile = sys.readFile;
   host.directoryExists = sys.directoryExists;
+  const optionsKey = ts.sys.createHash!(JSON.stringify(options));
   host.getSourceFile = (path, languageVersion) => {
-    const stamp = sys.stamp(path);
-    if (stamp === undefined) return undefined;
+    if (sys.stamp(path) === undefined) return undefined;
+    const stamp = sys.stamp(path) + optionsKey;
     const versions = cache.get(path) ?? new Map<string, ts.SourceFile>();
     cache.set(path, versions);
     const source = versions.get(stamp) ?? ts.createSourceFile(path, sys.readFile(path) ?? '', languageVersion, true);

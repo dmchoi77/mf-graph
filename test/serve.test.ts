@@ -124,3 +124,26 @@ test('--check does not say that there are no issues when packages are missing', 
   assert.match(result.stdout, /Some parts could not be checked \(compared with HEAD\)/);
   assert.doesNotMatch(result.stdout, /No compatibility issues/);
 });
+
+test('--check says when it finds no uses of the remotes', { timeout: 60_000 }, (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'mf-runtime-')));
+  t.after(() => rmSync(root, { recursive: true }));
+  const files = {
+    'cart/vite.config.ts': `export default { plugins: [federation({ name: 'cart', exposes: { './Button': './src/Button.ts' } })] };`,
+    'cart/src/Button.ts': 'export default (label: string) => label;',
+    'shell/vite.config.ts': `export default { plugins: [federation({ name: 'shell', remotes: {} })] };`,
+    'shell/src/load.ts': 'export const load = (name: string) => loadRemote(`${name}/Button`);',
+  };
+  for (const [file, text] of Object.entries(files)) {
+    mkdirSync(join(root, file, '..'), { recursive: true });
+    writeFileSync(join(root, file), text);
+  }
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: root, stdio: 'ignore' });
+  git('init');
+  git('add', '.');
+  git('commit', '-m', 'base');
+
+  const result = spawnSync(process.execPath, [join(project, 'dist/serve.js'), root, '--check'], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'en_US.UTF-8' } });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /No uses of the remotes were found \(compared with HEAD\)/);
+});

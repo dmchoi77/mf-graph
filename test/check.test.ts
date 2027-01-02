@@ -100,6 +100,16 @@ test('reports a new issue in a place that already had another error', () => {
   assert.deepEqual(places(base.replace('label: number;', 'label: number | boolean;')), []);
 });
 
+test('compares with a base that has other compiler options', () => {
+  const [config, button] = [join(shop, 'cart/tsconfig.json'), join(shop, 'cart/src/Button.tsx')];
+  const before = readFileSync(config, 'utf8');
+  const after = before.replace('"compilerOptions": {', '"compilerOptions": { "importHelpers": true,');
+  assert.notEqual(after, before);
+  const places = (edits: [string, string][]) => broken(checkRemote(shop, 'cart', new Map([[config, before]]), new Map([[config, after], ...edits])));
+  assert.deepEqual(places([]), []);
+  assert.deepEqual(places([[button, readFileSync(button, 'utf8').replaceAll('label', 'text')]]), ['admin/src/Cart.tsx:3', 'shell/src/Header.tsx:3']);
+});
+
 test('reads the external form of remotes', () => {
   const report = check(
     ['admin/module-federation.config.ts', "name: 'cart', entry: '", "external: 'cart@"],

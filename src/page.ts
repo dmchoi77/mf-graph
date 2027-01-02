@@ -1,5 +1,5 @@
 import type { Location } from './check.ts';
-import { indirectHosts, isPartlyChecked, layout, overview, rowsOf, search, type Graph, type GraphEdge, type GraphNode } from './graph.ts';
+import { indirectHosts, layout, overview, rowsOf, search, verdict, type Graph, type GraphEdge, type GraphNode } from './graph.ts';
 import { LANGUAGES, page, pickLanguage, type Language } from './i18n.ts';
 import { ICONS } from './icons.ts';
 import type { Problem } from './worker.ts';
@@ -124,14 +124,13 @@ function renderSummary(broken: GraphEdge[]) {
   const remotes = [...new Set(broken.flatMap(({ to }) => nodeOf(to).causedBy ?? [to]))];
   const cause = remotes.length === 1 ? nameOf(remotes[0]!) : text.remotes(remotes.length);
   const apps = new Set(broken.map(({ from }) => from)).size;
-  const isChecked = graph.nodes.some(({ exposes, isExternal }) => exposes.length && !isExternal);
-  const isIncomplete = isPartlyChecked(graph.nodes);
+  const result = verdict(graph);
   const issues = sum(broken, ({ breakages }) => breakages.length);
   const title = broken.length
     ? text.broken(cause, apps, issues)
-    : graph.nodes.length ? (busy ? text.checking : isIncomplete ? text.incomplete : isChecked ? text.noBreakage : text.nothingToCheck) : busy ? text.findingConfig : text.noConfig;
+    : graph.nodes.length ? (busy ? text.checking : text[result]) : busy ? text.findingConfig : text.noConfig;
   document.title = issues ? `(${issues}) mf-graph` : 'mf-graph';
-  const status = element('span', `status ${busy ? 'busy' : broken.length ? 'broken' : isIncomplete ? 'incomplete' : isChecked && isConnected && !problems.length ? 'ok' : ''}`);
+  const status = element('span', `status ${busy ? 'busy' : broken.length ? 'broken' : result === 'incomplete' || result === 'noUses' ? 'incomplete' : result === 'noBreakage' && isConnected && !problems.length ? 'ok' : ''}`);
   // The page is redrawn often during a check, so keep the spinner from starting over.
   status.style.animationDelay = `-${performance.now() % 1000}ms`;
   const reset = element('button', 'reset', text.resetLayout);
@@ -146,7 +145,7 @@ function renderSummary(broken: GraphEdge[]) {
     element('strong', '', title),
     ...(graph.nodes.length
       ? [
-          element('span', 'dim', `${busy ? (broken.length ? text.stillChecking : '') : isIncomplete && !broken.length && graph.edges.length ? text.restIsFine : ''}${text.comparedWith(base)}`),
+          element('span', 'dim', `${busy ? (broken.length ? text.stillChecking : '') : result === 'incomplete' && !broken.length && graph.edges.length ? text.restIsFine : ''}${text.comparedWith(base)}`),
           ...(graph.nodes.some(({ id }) => offsets[id]) ? [reset] : []),
           element('div', 'legend dim', legend('', text.legendUsed), legend('broken', text.legendBroken)),
         ]

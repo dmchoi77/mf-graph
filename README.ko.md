@@ -75,6 +75,7 @@ CI에서는 `--base`에 필요한 커밋 기록도 받아야 한다. 예: `actio
 - 다른 git 저장소에 있는 remote의 타입
 - JavaScript의 타입, 컴포넌트 템플릿에서 넘기는 값, 직접 expose한 컴포넌트 파일의 타입
 - `init({ remotes })`로만 등록한 remote
+- ``loadRemote(`${name}/Button`)``처럼 이름을 계산해서 불러오는 remote
 - Nuxt의 `<component :is>`와 `#components` import
 
 ## 기여하기

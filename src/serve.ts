@@ -7,7 +7,7 @@ import { totalmem } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { parseArgs } from 'node:util';
 import type { CheckerSettings, Report } from './check.ts';
-import { buildGraph, isPartlyChecked } from './graph.ts';
+import { buildGraph, verdict } from './graph.ts';
 import { cli, page as messages, pickLanguage } from './i18n.ts';
 import { watchSources } from './watch.ts';
 import type { ViewState } from './page.ts';
@@ -64,7 +64,8 @@ function printResult() {
   worker.removeAllListeners();
   worker.kill();
   const words = messages[language];
-  const { nodes, edges } = buildGraph(apps, reports);
+  const graph = buildGraph(apps, reports);
+  const { nodes, edges } = graph;
   if (!nodes.length) fail(words.noConfig);
   const names = new Map(nodes.map(({ id, name }) => [id, name]));
   const broken = edges.filter(({ breakages }) => breakages.length);
@@ -74,7 +75,7 @@ function printResult() {
   }
   for (const warning of new Set([...reports.values()].flatMap(({ warnings }) => warnings))) console.log(`! ${warning}`);
   for (const problem of problems) console.error(words.problem(problem));
-  if (!broken.length && !problems.length) console.log(`${isPartlyChecked(nodes) ? words.incomplete : words.noBreakage} (${words.comparedWith(base)})`);
+  if (!broken.length && !problems.length) console.log(`${words[verdict(graph)]} (${words.comparedWith(base)})`);
   process.exitCode = broken.length || problems.length ? 1 : 0;
 }
 

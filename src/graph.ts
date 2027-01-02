@@ -53,8 +53,13 @@ export function buildGraph(apps: readonly AppIndex[], reports: ReadonlyMap<strin
   return { nodes, edges };
 }
 
-/** When true, finding no issues does not mean that there are none. */
-export const isPartlyChecked = (nodes: readonly GraphNode[]): boolean => nodes.some(({ unreadable, unchecked }) => unreadable.length || unchecked?.length);
+/** What it means when no issues were found */
+export function verdict({ nodes, edges }: Graph): 'noBreakage' | 'incomplete' | 'noUses' | 'nothingToCheck' {
+  const remotes = new Set(nodes.filter(({ exposes, isExternal }) => exposes.length && !isExternal).map(({ id }) => id));
+  if (remotes.size && edges.every(({ to, usages }) => !remotes.has(to) || usages?.length === 0)) return 'noUses';
+  if (nodes.some(({ unreadable, unchecked }) => unreadable.length || unchecked?.length)) return 'incomplete';
+  return remotes.size ? 'noBreakage' : 'nothingToCheck';
+}
 
 export interface Overview {
   /** Exposes whose public types changed, and the apps that use them */
