@@ -155,7 +155,7 @@ function renderSummary(broken: GraphEdge[]) {
 }
 
 /** The one fact that should stand out most on a node */
-function describe({ id, exposes, isExternal, unreadable }: GraphNode): string {
+function describe({ id, exposes, isExternal, unreadable, computedLoads }: GraphNode): string {
   const { edges } = view!.graph;
   const incoming = edges.filter(({ to }) => to === id);
   const broken = sum(incoming, ({ breakages }) => breakages.length);
@@ -164,7 +164,7 @@ function describe({ id, exposes, isExternal, unreadable }: GraphNode): string {
   if (changed) return text.typesChanged(changed);
   if (!exposes.length && !isExternal && !incoming.length) {
     const remotes = edges.filter(({ from }) => from === id).length;
-    return !remotes && unreadable.length ? text.unknownRemotes : text.remotes(remotes);
+    return !remotes && (unreadable.length || computedLoads.length) ? text.unknownRemotes : text.remotes(remotes);
   }
   const used = sum(incoming, ({ usages }) => usages?.length ?? 0);
   return used ? text.usedPlaces(used) : incoming.every(({ usages }) => usages) ? text.noUsage : text.finding;
@@ -486,12 +486,14 @@ function renderOverview(): Node[] {
   const idle = graph.edges.filter(({ usages }) => usages && !usages.length);
   const external = graph.nodes.filter(({ isExternal }) => isExternal);
   const unreadable = graph.nodes.filter((node) => node.unreadable.length);
+  const computed = graph.nodes.filter((node) => node.computedLoads.length);
   const unchecked = [...new Set(graph.nodes.flatMap((node) => node.unchecked ?? []))];
   const most = impact[0]?.usages ?? 1;
   const check = (title: string, hint: string, rows: Node[]) => (rows.length ? [element('div', 'check', element('h4', '', title), ...(hint ? [element('p', 'dim', hint)] : []), ...rows)] : []);
   const checks = [
     ...check(text.unchecked, '', unchecked.map((reason) => element('p', '', reason))),
     ...check(text.unreadable, text.unreadableHint, unreadable.map(({ id, unreadable: texts }) => appRow(id, text.items(texts.length)))),
+    ...check(text.computedLoads, text.unreadableHint, computed.map(({ id, computedLoads }) => appRow(id, text.places(computedLoads.length)))),
     ...check(text.unusedExposes, '', unused.map(({ id, keys }) => appRow(id, keys.map((key) => key || nameOf(id)).join(', '), { isStacked: true }))),
     ...check(text.idleRemotes, text.idleRemotesHint, idle.map(({ from, to }) => appRow(from, '', { title: `${nameOf(from)} → ${nameOf(to)}` }))),
     ...check(text.externalRemotes, text.externalRemotesHint, external.map(({ id }) => appRow(id, ''))),
@@ -529,6 +531,9 @@ function renderDetail(node: GraphNode): Node[] {
   ];
   if (node.unreadable.length) {
     nodes.push(section(text.unreadable, [dim(text.unreadableDetail)], ...node.unreadable.map((code) => element('pre', '', code))));
+  }
+  if (node.computedLoads.length) {
+    nodes.push(section(text.computedLoads, [dim(text.computedLoad)], ...files(node.computedLoads.map((location) => ({ app: node.id, location })))));
   }
 
   if (incoming.length) {

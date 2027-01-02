@@ -6,7 +6,7 @@ import { buildGraph, indirectHosts, layout, overview, rowsOf, search, verdict, t
 /** Apps marked with '*' have exposes. */
 function graph(names: string[], links: [from: string, to: string][]): Graph {
   return {
-    nodes: names.map((name) => ({ id: name.replace('*', ''), name, exposes: name.endsWith('*') ? [{ key: 'A', changed: false }] : [], stack: [], isExternal: false, unreadable: [] })),
+    nodes: names.map((name) => ({ id: name.replace('*', ''), name, exposes: name.endsWith('*') ? [{ key: 'A', changed: false }] : [], stack: [], isExternal: false, unreadable: [], computedLoads: [] })),
     edges: links.map(([from, to]) => ({ from, to, usages: [], breakages: [] })),
   };
 }
@@ -43,9 +43,9 @@ test('groups connected apps and centers a host on its remotes', () => {
 test('links apps from the config alone before the check ends, and adds the results afterwards', () => {
   const place = { file: '/w/shell/a.ts', line: 1, column: 1 };
   const apps = [
-    { dir: '/w/shell', name: 'shell', exposes: [], stack: [], isExternal: false, unreadable: [], remotes: [{ alias: 'cart', dir: '/w/cart' }, { alias: '@mf/cart', dir: '/w/cart' }] },
-    { dir: '/w/cart', name: 'cart', exposes: ['Button'], stack: [], isExternal: false, unreadable: [], remotes: [] },
-    { dir: '/w/other', name: 'other', exposes: [], stack: [], isExternal: false, unreadable: [], remotes: [] },
+    { dir: '/w/shell', name: 'shell', exposes: [], stack: [], isExternal: false, unreadable: [], computedLoads: [], remotes: [{ alias: 'cart', dir: '/w/cart' }, { alias: '@mf/cart', dir: '/w/cart' }] },
+    { dir: '/w/cart', name: 'cart', exposes: ['Button'], stack: [], isExternal: false, unreadable: [], computedLoads: [], remotes: [] },
+    { dir: '/w/other', name: 'other', exposes: [], stack: [], isExternal: false, unreadable: [], computedLoads: [], remotes: [] },
   ];
   const before = buildGraph(apps, new Map());
   assert.deepEqual(before.nodes.map(({ name }) => name), ['shell', 'cart']);
@@ -64,7 +64,7 @@ test('links apps from the config alone before the check ends, and adds the resul
 });
 
 test('tells only apps with the same name apart by folder', () => {
-  const app = (dir: string, name: string) => ({ dir, name, exposes: ['A'], stack: [], isExternal: false, unreadable: [], remotes: [] });
+  const app = (dir: string, name: string) => ({ dir, name, exposes: ['A'], stack: [], isExternal: false, unreadable: [], computedLoads: [], remotes: [] });
   const { nodes } = buildGraph([app('/w/react/host', 'host'), app('/w/vue/host', 'host'), app('/w/vue/island', 'island')], new Map());
   assert.deepEqual(nodes.map(({ name }) => name), ['react/host', 'vue/host', 'island']);
 });
@@ -110,10 +110,14 @@ test('says what finding no issues means', () => {
   assert.equal(verdict(shop), 'noBreakage');
   shop.nodes[0]!.unchecked = ['reason'];
   assert.equal(verdict(shop), 'incomplete');
+  shop.nodes[0]!.unchecked = [];
+  shop.nodes[0]!.computedLoads = [use];
+  assert.equal(verdict(shop), 'incomplete');
 
   // Uses of a remote outside the repository cannot be checked.
   const external = graph(['shell', 'cart*'], [['shell', 'cart']]);
   external.nodes[1]!.isExternal = true;
   external.edges[0]!.usages = [use];
+  external.nodes[0]!.computedLoads = [use];
   assert.equal(verdict(external), 'nothingToCheck');
 });

@@ -124,6 +124,23 @@ export function externalRemotes(apps: readonly FederationApp[], root: string): F
   }));
 }
 
+/**
+ * Hosts that register their remotes at runtime, so their config has neither remotes nor exposes.
+ * They take no part in the check and are kept out of apps, where they could hide another app in the same folder.
+ */
+export function runtimeHosts(apps: readonly FederationApp[], entries: readonly string[], root: string, sys: ts.System): FederationApp[] {
+  const hosts = new Map<string, FederationApp>();
+  for (const entry of entries) {
+    const dir = appDir(entry, root, sys);
+    if (hosts.has(dir) || apps.some((app) => app.dir === dir) || !/federation/i.test(sys.readFile(entry) ?? '')) continue;
+    hosts.set(dir, {
+      name: basename(dir), nameGuessed: true, dir, root,
+      entries: [entry], exposes: new Map(), isRemote: false, remotes: new Map(), unreadable: [], unreadableRemotes: [], isHost: false,
+    });
+  }
+  return [...hosts.values()];
+}
+
 const LIBRARIES: Record<string, string> = {
   react: 'React', preact: 'Preact', vue: 'Vue', svelte: 'Svelte', 'solid-js': 'Solid', '@angular/core': 'Angular', lit: 'Lit', 'ember-source': 'Ember', alpinejs: 'Alpine.js',
 };

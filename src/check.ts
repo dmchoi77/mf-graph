@@ -4,7 +4,7 @@ import {
   configOf, createHost, declarationOptions, emitDeclaration, exposeKey, exposeText, findPackage, importsOf, openRemote, readTsConfigs, removeAmbientRemotes, resolvedTo,
   resolveExpose, reuseProgram, sameContract, VIRTUAL_SUFFIX, type Contract, type LinkedApp, type ProgramSlot, type RemoteState, type SourceCache, type TypeChange, typeChanges,
 } from './contract.ts';
-import { externalRemotes, findEntries, loadApps, remoteNamed, wasEntry, type FederationApp } from './federation.ts';
+import { externalRemotes, findEntries, loadApps, remoteNamed, runtimeHosts, wasEntry, type FederationApp } from './federation.ts';
 import { moveFolders, overlaySystem, sourcePath, type FileSystem, type Overlay } from './files.ts';
 
 export interface Location {
@@ -84,6 +84,8 @@ interface HostScan {
   specifiers: Map<string, string[]>;
   /** Template tags that Nuxt may turn into remote components */
   tags: Tag[];
+  /** Calls of loadRemote whose remote is unknown because the name is not a string literal */
+  computedLoads: Location[];
   /** Files that are always part of the program because they may declare global types */
   globals: string[];
 }
@@ -94,6 +96,7 @@ interface ScannedFile {
   stamp: string;
   specifiers: string[];
   tags: Tag[];
+  computedLoads: Location[];
   isGlobal: boolean;
 }
 interface HostState {
@@ -184,6 +187,16 @@ export class Checker {
     for (const alias of local) found.delete(alias);
     for (const [alias, name] of found) app.remotes.set(alias, name);
     if (found.size) app.unreadableRemotes = [];
+  }
+
+  /** Hosts outside apps that have calls to list. Call this after apps. */
+  runtimeHosts(apps: readonly FederationApp[]): FederationApp[] {
+    return runtimeHosts(apps, this.#entries ?? [], this.root, ts.sys).filter((host) => this.computedLoads(host).length);
+  }
+
+  /** Calls of loadRemote whose remote is unknown because the name is not a string literal */
+  computedLoads(app: FederationApp): Location[] {
+    return (attempt(() => this.#scanHost(app, overlaySystem(new Map()))) ?? []).flatMap((scan) => scan.computedLoads);
   }
 
   #configsOf(app: FederationApp, sys: ts.System): ts.ParsedCommandLine[] {
@@ -410,7 +423,7 @@ export class Checker {
     if (known) return known;
     const seen = new Set<string>();
     const scans = this.#configsOf(app, sys).map((config) => {
-      const scan: HostScan = { config, specifiers: new Map(), tags: [], globals: [] };
+      const scan: HostScan = { config, specifiers: new Map(), tags: [], computedLoads: [], globals: [] };
       for (const file of config.fileNames) {
         if (file.endsWith('.d.ts')) {
           scan.globals.push(file);
@@ -418,8 +431,9 @@ export class Checker {
         }
         if (seen.has(file)) continue;
         seen.add(file);
-        const { specifiers, tags, isGlobal } = this.#scanFile(file, sys);
+        const { specifiers, tags, computedLoads, isGlobal } = this.#scanFile(file, sys);
         scan.specifiers.set(file, specifiers);
+        scan.computedLoads.push(...computedLoads);
         if (app.nuxtRemotes) scan.tags.push(...tags);
         if (isGlobal) scan.globals.push(file);
       }
@@ -436,7 +450,10 @@ export class Checker {
     const text = sys.readFile(file) ?? '';
     const loaded = [...text.matchAll(/loadRemote\b[^'"`]*['"`]([^'"`]+)/g)].map((match) => match[1]!);
     const tags = file.endsWith('.vue.ts') ? remoteTags(file, sys.readFile(sourcePath(file)) ?? '') : [];
-    const scanned = { stamp, specifiers: [...importsOf(text), ...loaded], tags, isGlobal: /\bdeclare\s+(global|module)\b/.test(text) };
+    const imports = importsOf(text);
+    // Without such an import, it is most likely a bundled file or another function with the same name.
+    const computedLoads = /\bloadRemote\b/.test(text) && imports.some((name) => /federation/i.test(name)) ? findComputedLoads(file, text) : [];
+    const scanned = { stamp, specifiers: [...imports, ...loaded], tags, computedLoads, isGlobal: /\bdeclare\s+(global|module)\b/.test(text) };
     this.#scannedFiles.set(file, scanned);
     return scanned;
   }
@@ -668,9 +685,25 @@ function isModuleSpecifier(node: ts.StringLiteralLike): boolean {
 
 function loadRemoteCall(node: ts.StringLiteralLike): ts.CallExpression | undefined {
   const call = node.parent;
-  if (!ts.isCallExpression(call) || call.arguments[0] !== node) return undefined;
-  const callee = ts.isPropertyAccessExpression(call.expression) ? call.expression.name : call.expression;
-  return ts.isIdentifier(callee) && callee.text === 'loadRemote' ? call : undefined;
+  return ts.isCallExpression(call) && call.arguments[0] === node && isLoadRemote(call) ? call : undefined;
+}
+
+function isLoadRemote({ expression }: ts.CallExpression): boolean {
+  const callee = ts.isPropertyAccessExpression(expression) ? expression.name : expression;
+  return ts.isIdentifier(callee) && callee.text === 'loadRemote';
+}
+
+function findComputedLoads(file: string, text: string): Location[] {
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest);
+  const found: Location[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) && isLoadRemote(node) && node.arguments[0] && !ts.isStringLiteralLike(node.arguments[0])) {
+      found.push({ ...locate(source, node.getStart(source)), file: sourcePath(file) });
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return found;
 }
 
 /** If T in Promise<T> is any/unknown, type checking is meaningless. */
