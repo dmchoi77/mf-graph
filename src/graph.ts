@@ -17,6 +17,8 @@ export interface GraphNode {
   causedBy?: string[];
   /** Config that could not be read statically, so the graph may be missing it */
   unreadable: string[];
+  /** Why issues with this remote may have been missed */
+  unchecked?: string[];
 }
 /** from uses to as a remote. */
 export interface GraphEdge {
@@ -46,10 +48,13 @@ export function buildGraph(apps: readonly AppIndex[], reports: ReadonlyMap<strin
       const changed = new Set(reports.get(dir)?.exposes.filter((expose) => expose.changed).map(({ key }) => key));
       const used = new Set(edges.filter(({ to }) => to === dir).flatMap(({ usages }) => usages?.map(({ expose }) => expose) ?? []));
       const keys = isExternal ? [...used].sort() : exposes;
-      return { id: dir, name: names.get(dir)!, stack, exposes: keys.map((key) => ({ key, changed: changed.has(key) })), isExternal, unreadable, causedBy: reports.get(dir)?.causedBy, changes: reports.get(dir)?.changes };
+      return { id: dir, name: names.get(dir)!, stack, exposes: keys.map((key) => ({ key, changed: changed.has(key) })), isExternal, unreadable, causedBy: reports.get(dir)?.causedBy, changes: reports.get(dir)?.changes, unchecked: reports.get(dir)?.unchecked };
     });
   return { nodes, edges };
 }
+
+/** When true, finding no issues does not mean that there are none. */
+export const isPartlyChecked = (nodes: readonly GraphNode[]): boolean => nodes.some(({ unreadable, unchecked }) => unreadable.length || unchecked?.length);
 
 export interface Overview {
   /** Exposes whose public types changed, and the apps that use them */

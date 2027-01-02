@@ -1,5 +1,5 @@
 import type { Location } from './check.ts';
-import { indirectHosts, layout, overview, rowsOf, search, type Graph, type GraphEdge, type GraphNode } from './graph.ts';
+import { indirectHosts, isPartlyChecked, layout, overview, rowsOf, search, type Graph, type GraphEdge, type GraphNode } from './graph.ts';
 import { LANGUAGES, page, pickLanguage, type Language } from './i18n.ts';
 import { ICONS } from './icons.ts';
 import type { Problem } from './worker.ts';
@@ -125,7 +125,7 @@ function renderSummary(broken: GraphEdge[]) {
   const cause = remotes.length === 1 ? nameOf(remotes[0]!) : text.remotes(remotes.length);
   const apps = new Set(broken.map(({ from }) => from)).size;
   const isChecked = graph.nodes.some(({ exposes, isExternal }) => exposes.length && !isExternal);
-  const isIncomplete = graph.nodes.some(({ unreadable }) => unreadable.length);
+  const isIncomplete = isPartlyChecked(graph.nodes);
   const issues = sum(broken, ({ breakages }) => breakages.length);
   const title = broken.length
     ? text.broken(cause, apps, issues)
@@ -487,9 +487,11 @@ function renderOverview(): Node[] {
   const idle = graph.edges.filter(({ usages }) => usages && !usages.length);
   const external = graph.nodes.filter(({ isExternal }) => isExternal);
   const unreadable = graph.nodes.filter((node) => node.unreadable.length);
+  const unchecked = [...new Set(graph.nodes.flatMap((node) => node.unchecked ?? []))];
   const most = impact[0]?.usages ?? 1;
   const check = (title: string, hint: string, rows: Node[]) => (rows.length ? [element('div', 'check', element('h4', '', title), ...(hint ? [element('p', 'dim', hint)] : []), ...rows)] : []);
   const checks = [
+    ...check(text.unchecked, '', unchecked.map((reason) => element('p', '', reason))),
     ...check(text.unreadable, text.unreadableHint, unreadable.map(({ id, unreadable: texts }) => appRow(id, text.items(texts.length)))),
     ...check(text.unusedExposes, '', unused.map(({ id, keys }) => appRow(id, keys.map((key) => key || nameOf(id)).join(', '), { isStacked: true }))),
     ...check(text.idleRemotes, text.idleRemotesHint, idle.map(({ from, to }) => appRow(from, '', { title: `${nameOf(from)} → ${nameOf(to)}` }))),
