@@ -1,6 +1,6 @@
 {
   "name": "mf-graph",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "See the Module Federation hosts and remotes in your monorepo as one graph, and which host code your current changes make incompatible.",
   "keywords": [
     "module-federation",
