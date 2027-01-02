@@ -75,6 +75,8 @@ const ko = {
   externalRemotesHint: '소스가 없어 호환성을 확인할 수 없습니다.',
   unreadable: '읽지 못한 설정',
   unreadableHint: '연결이 빠졌을 수 있습니다.',
+  computedLoads: '확인하지 못한 loadRemote',
+  computedLoad: 'loadRemote에 넘기는 이름이 문자열 리터럴이 아니어서 확인하지 못함',
 
   back: '← 요약',
   externalDetail: '이 저장소에서 찾지 못한 remote입니다. 사용처만 표시하며 호환성은 확인할 수 없습니다.',
@@ -154,6 +156,8 @@ const en: typeof ko = {
   externalRemotesHint: 'Compatibility cannot be checked without the source.',
   unreadable: 'Unreadable config',
   unreadableHint: 'Some connections may be missing.',
+  computedLoads: 'Unchecked loadRemote calls',
+  computedLoad: 'Not checked because loadRemote is not given a string literal',
 
   back: '← Overview',
   externalDetail: 'This remote was not found in this repository. Its uses are listed, but compatibility cannot be checked.',

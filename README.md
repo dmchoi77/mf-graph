@@ -75,7 +75,7 @@ The following are not checked, so issues may remain even when it reports "No com
 - Types of remotes in other git repositories
 - Types in JavaScript, values passed in component templates, and types of component files that are exposed directly
 - Remotes registered only with `init({ remotes })`
-- Remotes loaded with a computed name, e.g. ``loadRemote(`${name}/Button`)``
+- Remotes loaded with a computed name, e.g. ``loadRemote(`${name}/Button`)``. Where they are loaded is listed.
 - `<component :is>` and `#components` imports in Nuxt
 
 ## Contributing

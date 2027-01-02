@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { Checker, hostsOf, nestedRemotes, type CheckerSettings, type Report } from './check.ts';
+import { Checker, hostsOf, nestedRemotes, type CheckerSettings, type Location, type Report } from './check.ts';
 import { isConfigFile, stackOf, type FederationApp } from './federation.ts';
 import { gitBase } from './git.ts';
 import type { Overlay } from './files.ts';
@@ -16,6 +16,8 @@ export interface AppIndex {
   isExternal: boolean;
   /** Entries of remotes and exposes in the config that could not be read statically */
   unreadable: string[];
+  /** Calls of loadRemote whose remote is unknown because the name is not a string literal */
+  computedLoads: Location[];
   remotes: { alias: string; dir: string }[];
 }
 /** detail comes from git or TypeScript, so it is not translated. */
@@ -62,13 +64,14 @@ process.on('message', (request: Request) => {
   send({
     type: 'apps',
     remotes: [...hosts.keys()],
-    apps: apps.map((app) => ({
+    apps: [...apps, ...checker.runtimeHosts(apps)].map((app) => ({
       dir: app.dir,
       name: app.name,
       stack: stackOf(app, ts.sys),
       exposes: [...app.exposes.keys()],
       isExternal: !!app.isExternal,
       unreadable: [...app.unreadableRemotes, ...app.unreadable],
+      computedLoads: app.isExternal ? [] : checker.computedLoads(app),
       remotes: [...hosts].flatMap(([dir, users]) =>
         users.filter((user) => user.app === app).flatMap(({ aliases }) => aliases.map((alias) => ({ alias, dir }))),
       ),

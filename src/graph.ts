@@ -1,4 +1,4 @@
-import type { Breakage, Report, Usage } from './check.ts';
+import type { Breakage, Location, Report, Usage } from './check.ts';
 import type { TypeChange } from './contract.ts';
 import type { AppIndex } from './worker.ts';
 
@@ -17,6 +17,8 @@ export interface GraphNode {
   causedBy?: string[];
   /** Config that could not be read statically, so the graph may be missing it */
   unreadable: string[];
+  /** Calls of loadRemote whose remote is unknown because the name is not a string literal */
+  computedLoads: Location[];
   /** Why issues with this remote may have been missed */
   unchecked?: string[];
 }
@@ -43,12 +45,12 @@ export function buildGraph(apps: readonly AppIndex[], reports: ReadonlyMap<strin
   );
   const names = labels(apps);
   const nodes = apps
-    .filter((app) => app.exposes.length || app.remotes.length || app.isExternal || app.unreadable.length || edges.some(({ to }) => to === app.dir))
-    .map(({ dir, stack, exposes, isExternal, unreadable }): GraphNode => {
+    .filter((app) => app.exposes.length || app.remotes.length || app.isExternal || app.unreadable.length || app.computedLoads.length || edges.some(({ to }) => to === app.dir))
+    .map(({ dir, stack, exposes, isExternal, unreadable, computedLoads }): GraphNode => {
       const changed = new Set(reports.get(dir)?.exposes.filter((expose) => expose.changed).map(({ key }) => key));
       const used = new Set(edges.filter(({ to }) => to === dir).flatMap(({ usages }) => usages?.map(({ expose }) => expose) ?? []));
       const keys = isExternal ? [...used].sort() : exposes;
-      return { id: dir, name: names.get(dir)!, stack, exposes: keys.map((key) => ({ key, changed: changed.has(key) })), isExternal, unreadable, causedBy: reports.get(dir)?.causedBy, changes: reports.get(dir)?.changes, unchecked: reports.get(dir)?.unchecked };
+      return { id: dir, name: names.get(dir)!, stack, exposes: keys.map((key) => ({ key, changed: changed.has(key) })), isExternal, unreadable, computedLoads, causedBy: reports.get(dir)?.causedBy, changes: reports.get(dir)?.changes, unchecked: reports.get(dir)?.unchecked };
     });
   return { nodes, edges };
 }
@@ -57,7 +59,7 @@ export function buildGraph(apps: readonly AppIndex[], reports: ReadonlyMap<strin
 export function verdict({ nodes, edges }: Graph): 'noBreakage' | 'incomplete' | 'noUses' | 'nothingToCheck' {
   const remotes = new Set(nodes.filter(({ exposes, isExternal }) => exposes.length && !isExternal).map(({ id }) => id));
   if (remotes.size && edges.every(({ to, usages }) => !remotes.has(to) || usages?.length === 0)) return 'noUses';
-  if (nodes.some(({ unreadable, unchecked }) => unreadable.length || unchecked?.length)) return 'incomplete';
+  if (nodes.some(({ unreadable, unchecked, computedLoads }) => unreadable.length || unchecked?.length || (remotes.size && computedLoads.length))) return 'incomplete';
   return remotes.size ? 'noBreakage' : 'nothingToCheck';
 }
 

@@ -74,6 +74,7 @@ function printResult() {
     for (const { file, line, column, cause } of breakages) console.log(`  ${relative(root, file)}:${line}:${column}  ${words.cause(cause)}`);
   }
   for (const warning of new Set([...reports.values()].flatMap(({ warnings }) => warnings))) console.log(`! ${warning}`);
+  for (const place of new Set(nodes.flatMap(({ computedLoads }) => computedLoads.map(({ file, line, column }) => `${relative(root, file)}:${line}:${column}`)))) console.log(`! ${place}  ${words.computedLoad}`);
   for (const problem of problems) console.error(words.problem(problem));
   if (!broken.length && !problems.length) console.log(`${words[verdict(graph)]} (${words.comparedWith(base)})`);
   process.exitCode = broken.length || problems.length ? 1 : 0;

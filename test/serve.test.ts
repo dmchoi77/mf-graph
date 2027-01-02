@@ -125,14 +125,20 @@ test('--check does not say that there are no issues when packages are missing', 
   assert.doesNotMatch(result.stdout, /No compatibility issues/);
 });
 
-test('--check says when it finds no uses of the remotes', { timeout: 60_000 }, (t) => {
+test('--check lists the uses it cannot read and does not say that there are no issues', { timeout: 60_000 }, (t) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'mf-runtime-')));
   t.after(() => rmSync(root, { recursive: true }));
   const files = {
     'cart/vite.config.ts': `export default { plugins: [federation({ name: 'cart', exposes: { './Button': './src/Button.ts' } })] };`,
     'cart/src/Button.ts': 'export default (label: string) => label;',
+    // Found before the config with the exposes
+    'cart/rspack.config.ts': `export default { plugins: [new ModuleFederationPlugin({ name: 'cart_dev' })] };`,
     'shell/vite.config.ts': `export default { plugins: [federation({ name: 'shell', remotes: {} })] };`,
-    'shell/src/load.ts': 'export const load = (name: string) => loadRemote(`${name}/Button`);',
+    // Registers its remotes at runtime
+    'admin/vite.config.ts': `export default { plugins: [federation({ name: 'admin' })] };`,
+    'admin/src/load.ts': `import { loadRemote } from '@module-federation/enhanced/runtime';\nexport const load = (name: string) => loadRemote(\`\${name}/Button\`);`,
+    // Not Module Federation
+    'admin/src/search.ts': 'const loadRemote = (term: string) => fetch(term);\nexport const search = (term: string) => loadRemote(term);',
   };
   for (const [file, text] of Object.entries(files)) {
     mkdirSync(join(root, file, '..'), { recursive: true });
@@ -143,7 +149,20 @@ test('--check says when it finds no uses of the remotes', { timeout: 60_000 }, (
   git('add', '.');
   git('commit', '-m', 'base');
 
-  const result = spawnSync(process.execPath, [join(project, 'dist/serve.js'), root, '--check'], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'en_US.UTF-8' } });
-  assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /No uses of the remotes were found \(compared with HEAD\)/);
+  const check = () => spawnSync(process.execPath, [join(project, 'dist/serve.js'), root, '--check'], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'en_US.UTF-8' } });
+  const place = '! admin/src/load.ts:2:39  Not checked because loadRemote is not given a string literal';
+  const none = check();
+  assert.equal(none.status, 0, none.stderr);
+  assert.deepEqual(none.stdout.trim().split('\n'), [place, 'No uses of the remotes were found (compared with HEAD)']);
+
+  // Another use that can be read does not make up for the one that cannot.
+  writeFileSync(join(root, 'shell/button.ts'), `import { loadRemote } from '@module-federation/enhanced/runtime';\nexport const button = loadRemote('cart/Button');`);
+  const some = check();
+  assert.equal(some.status, 0, some.stderr);
+  assert.deepEqual(some.stdout.trim().split('\n').slice(-2), [place, 'Some parts could not be checked (compared with HEAD)']);
+
+  rmSync(join(root, 'cart/src/Button.ts'));
+  const broken = check();
+  assert.equal(broken.status, 1, broken.stderr);
+  assert.deepEqual(broken.stdout.trim().split('\n'), ['shell → cart: 1 issue', '  shell/button.ts:2:34  Removed expose: Button', place]);
 });
