@@ -47,6 +47,8 @@ export interface Report {
   causedBy?: string[];
   /** What was left out of the check, and why */
   warnings: string[];
+  /** The warnings that mean issues may have been missed */
+  unchecked?: string[];
 }
 export interface CheckOptions {
   current?: Overlay;
@@ -167,10 +169,14 @@ export class Checker {
           if (index < 0 || specifier.startsWith('.')) continue;
           const alias = parts.slice(0, index + 1).join('/');
           if (app.remotes.has(alias) || local.has(alias)) continue;
-          found.set(alias, nameOf(parts[index]!)!);
+          const name = nameOf(parts[index]!)!;
+          found.set(alias, name);
           const target = ts.resolveModuleName(specifier, file, config.options, sys).resolvedModule;
-          // Downloaded remote types (@mf-types) resolve to .d.ts.
-          const isLocal = target ? target.isExternalLibraryImport || !/\.d\.[cm]?ts$/.test(target.resolvedFileName) : findPackage(alias, app, sys);
+          const installed = target ? undefined : findPackage(alias, app, sys);
+          // Workspaces also install the remote itself as a package. Downloaded remote types (@mf-types) resolve to .d.ts.
+          const isLocal = target
+            ? target.isExternalLibraryImport || !/\.d\.[cm]?ts$/.test(target.resolvedFileName)
+            : installed && !others.some((other) => other.name === name && other.dir === sys.realpath!(installed));
           if (isLocal) local.add(alias);
         }
       }
@@ -202,6 +208,8 @@ export class Checker {
     const hosts = hostsOf(remote, apps);
 
     const warnings: string[] = [];
+    const unchecked: string[] = [];
+    const addUnchecked = (reason: string) => [warnings, unchecked].forEach((list) => list.push(reason));
     for (const app of [remote, ...hosts.map(({ app }) => app)]) {
       if (app.nameGuessed) warnings.push(`${app.name}: could not read name in the config, using the folder name`);
       for (const text of [...app.unreadable, ...app.unreadableRemotes]) warnings.push(`${app.name}: could not read the config statically: ${text}`);
@@ -214,17 +222,17 @@ export class Checker {
     const checkHosts = (contracts?: HostContracts) =>
       hosts.flatMap(({ app, aliases }) => {
         try {
-          const report = this.#checkHost(app, aliases, remote, sys, warnings, contracts);
+          const report = this.#checkHost(app, aliases, remote, sys, addUnchecked, contracts);
           return report.usages.length ? [report] : [];
         } catch (error) {
-          warnings.push(`${app.name}: ${(error as Error).message}`);
+          addUnchecked(`${app.name}: ${(error as Error).message}`);
           return [];
         }
       });
-    const report = { remote: remote.name, dir: remote.dir, warnings };
+    const report = { remote: remote.name, dir: remote.dir, warnings, unchecked };
     const edited = [...new Set([...base.keys(), ...current.keys()])];
     if (remote.isExternal && edited.length) {
-      const removed = this.#goneExposes(remote, apps, edited, baseSys, sys, warnings);
+      const removed = this.#goneExposes(remote, apps, edited, baseSys, sys, addUnchecked);
       return { ...report, exposes: [], hosts: checkHosts({ changed: new Set(), removed }) };
     }
     if (remote.isExternal || (skipUnchanged && !edited.length)) return { ...report, exposes: exposes(() => false), hosts: checkHosts() };
@@ -296,14 +304,14 @@ export class Checker {
   }
 
   /** The exposes of a remote that was in the workspace at the base but was renamed or deleted since */
-  #goneExposes(remote: FederationApp, apps: readonly FederationApp[], edited: readonly string[], baseSys: FileSystem, sys: FileSystem, warnings: string[]): Set<string> {
+  #goneExposes(remote: FederationApp, apps: readonly FederationApp[], edited: readonly string[], baseSys: FileSystem, sys: FileSystem, addUnchecked: (reason: string) => void): Set<string> {
     const before = remoteNamed(remote.name, this.#appsBefore(edited, baseSys));
     if (!before) return new Set();
     // If its folder still has a config that cannot be read, the remote may still be there.
     const here = apps.filter((app) => app.dir === before.dir);
     const isUnclear = here.length ? here.some((app) => app.nameGuessed || app.unreadable.length) : this.#entries?.some((file) => file.startsWith(`${before.dir}/`));
     if (!isUnclear) return removedExposes(before, baseSys, remote, sys);
-    warnings.push(`${remote.name}: could not tell whether it was removed, because its config could not be read`);
+    addUnchecked(`${remote.name}: could not tell whether it was removed, because its config could not be read`);
     return new Set();
   }
 
@@ -313,7 +321,7 @@ export class Checker {
     aliases: string[],
     remote: FederationApp,
     sys: FileSystem,
-    warnings: string[],
+    addUnchecked: (reason: string) => void,
     contracts: HostContracts | undefined,
   ): HostReport {
     const report: HostReport = { name: app.name, dir: app.dir, usages: [], breakages: [] };
@@ -363,14 +371,14 @@ export class Checker {
           const baseSource = baseView.program.getSourceFile(file);
           if (!source || !baseSource) continue;
           const errors = typeErrors(view.program.getSemanticDiagnostics(source), aliases);
-          const existing = new Set(errors.length ? typeErrors(baseView.program.getSemanticDiagnostics(baseSource), aliases).map(({ start }) => start) : []);
+          const existing = new Set(errors.length ? typeErrors(baseView.program.getSemanticDiagnostics(baseSource), aliases).map(errorKey) : []);
           if (existing.size) {
-            warnings.push(`${app.name}: existing type errors (${existing.size}) may hide new breakages: ${sourcePath(file).slice(app.dir.length + 1)}`);
+            addUnchecked(`${app.name}: existing type errors (${existing.size}) may hide new breakages: ${sourcePath(file).slice(app.dir.length + 1)}`);
           }
           for (const error of errors) {
             const specifier = source.text.slice(error.start + 1, error.start + error.length - 1);
             if (error.code === 2307 && !specifier.startsWith('.')) missing.add(specifier);
-            if (existing.has(error.start)) continue;
+            if (existing.has(errorKey(error))) continue;
             report.breakages.push({
               ...locate(source, error.start),
               message: ts.flattenDiagnosticMessageText(error.messageText, '\n'),
@@ -392,7 +400,7 @@ export class Checker {
         round = [...next];
       }
     }
-    if (missing.size) warnings.push(`${app.name}: uses that go through modules that could not be found may be missed: ${[...missing].join(', ')}`);
+    if (missing.size) addUnchecked(`${app.name}: uses that go through modules that could not be found may be missed: ${[...missing].join(', ')}`);
     const real = <T extends Location>(place: T): T => ({ ...place, file: sourcePath(place.file) });
     return { ...report, usages: report.usages.map(real), breakages: report.breakages.map(real) };
   }
@@ -609,6 +617,12 @@ function causeOf({ messageText, code }: ts.Diagnostic): Cause {
   let last = messageText;
   while (typeof last !== 'string') last = last.next?.[0] ?? last.messageText;
   return { kind: 'other', name: last };
+}
+
+/** Tells a new error from an existing one in the same place. The text of other errors also changes when a type is only widened, so it is not compared. */
+function errorKey(error: ts.DiagnosticWithLocation): string {
+  const { kind, name } = causeOf(error);
+  return JSON.stringify([error.start, kind, kind === 'other' ? '' : name]);
 }
 
 /** With types, also determines whether each use is actually type-checked. */

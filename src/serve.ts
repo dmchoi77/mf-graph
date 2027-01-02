@@ -7,7 +7,7 @@ import { totalmem } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { parseArgs } from 'node:util';
 import type { CheckerSettings, Report } from './check.ts';
-import { buildGraph } from './graph.ts';
+import { buildGraph, isPartlyChecked } from './graph.ts';
 import { cli, page as messages, pickLanguage } from './i18n.ts';
 import { watchSources } from './watch.ts';
 import type { ViewState } from './page.ts';
@@ -74,7 +74,7 @@ function printResult() {
   }
   for (const warning of new Set([...reports.values()].flatMap(({ warnings }) => warnings))) console.log(`! ${warning}`);
   for (const problem of problems) console.error(words.problem(problem));
-  if (!broken.length && !problems.length) console.log(`${nodes.some(({ unreadable }) => unreadable.length) ? words.incomplete : words.noBreakage} (${words.comparedWith(base)})`);
+  if (!broken.length && !problems.length) console.log(`${isPartlyChecked(nodes) ? words.incomplete : words.noBreakage} (${words.comparedWith(base)})`);
   process.exitCode = broken.length || problems.length ? 1 : 0;
 }
 
